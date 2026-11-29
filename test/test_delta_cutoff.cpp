@@ -11,11 +11,12 @@
  *     |- C0    x_0 binary , cost 1
  *     `- C1    x_1 binary , cost 2
  *
- * whose Lagrangian Dual is solved for real by the two Solver of
+ * whose Lagrangian Dual is solved for real by one of the two Solver of
  * BSPar-delta.txt, the first with intDeltaCutOff 1 and the second with the
- * default 0, each at the node that a LagrangianChange of its own leads to
- * (the bound x_0 <= 1, which changes nothing). After a first solve, whose
- * bound z is recorded, the Block is changed and the cutoff is set, as a
+ * default 0, at the node that a LagrangianChange of its own leads to (the
+ * bound x_0 <= 1, which changes nothing), each case on a Block of its own
+ * and with one Solver at a time. After a first solve, whose bound z is
+ * recorded, the Block is changed and the cutoff is set, as a
  * Branch-and-Bound does, before the node is solved again:
  *
  * - the constant term of the Objective of C0 increased by 10 (decreased by
@@ -89,7 +90,7 @@ static void check( bool ok , const std::string & what )
 /*--------------------------------------------------------------------------*/
 /// whether a is b up to the relative tolerance tol
 
-static bool close( double a , double b , double tol )
+static bool near( double a , double b , double tol )
 {
  return( std::abs( a - b ) <= tol * std::max( 1.0 , std::abs( b ) ) );
  }
@@ -208,49 +209,70 @@ static double bound( Run & r , std::size_t k )
  }
 
 /*--------------------------------------------------------------------------*/
-/// the first solve of the node of each Solver, whose bound has to be z
+/// the first solve of the node of the k-th Solver, whose bound has to be z
 
-static std::vector< double > first_solve( Run & r , double z ,
-					  const std::string & what )
+static double first_solve( Run & r , std::size_t k , double z ,
+			   const std::string & what )
 {
- std::vector< double > b( 2 );
- for( std::size_t k = 0 ; k < 2 ; ++k ) {
-  const int status = solve( r , k , r.max ? - INF : INF );
-  b[ k ] = bound( r , k );
-  check( usable( status ) && close( b[ k ] , z , 1e-6 ) ,
-	 what + ": first solve of Solver " + std::to_string( k ) +
-	 ", status " + std::to_string( status ) + ", bound " +
-	 std::to_string( b[ k ] ) );
-  }
+ const int status = solve( r , k , r.max ? - INF : INF );
+ const double b = bound( r , k );
+ check( usable( status ) && near( b , z , 1e-6 ) ,
+	what + ": first solve, status " + std::to_string( status ) +
+	", bound " + std::to_string( b ) );
  return( b );
  }
 
 /*--------------------------------------------------------------------------*/
+/// the name of a case, with the sense and the Solver
 
-static void test_constant( bool max )
+static std::string name( const char * c , bool max , std::size_t k )
 {
- const std::string what = std::string( max ? "max" : "min" ) + ", constant";
+ return( std::string( max ? "max" : "min" ) + ", " + c + ", Solver " +
+	 std::to_string( k ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+static void test_constant( bool max , std::size_t k )
+{
+ const auto what = name( "constant" , max , k );
  Run r;
  start( r , max );
- const auto z = first_solve( r , max ? 2 : 1 , what );
+ const double z = first_solve( r , k , max ? 2 : 1 , what );
 
  const double dc = max ? -10 : 10;
  r.cost[ 0 ]->set_constant_term( dc );
- const double cutoff = max ? -5 : 5;
+ const int status = solve( r , k , max ? -5 : 5 );
+ const double b = bound( r , k );
+ if( k == 0 )  // fenced with no solve
+  check( ( status == Solver::kCutOff ) && near( b , z + dc , 1e-12 ) &&
+	 ( ! r.solver[ k ]->has_true_var_solution() ) ,
+	 what + ": the node is not fenced with no solve, status " +
+	 std::to_string( status ) + ", bound " + std::to_string( b ) );
+ else          // solved, with a valid bound
+  check( usable( status ) &&
+	 ( max ? ( b >= z + dc - 1e-6 ) : ( b <= z + dc + 1e-6 ) ) ,
+	 what + ": no valid bound, status " + std::to_string( status ) +
+	 ", bound " + std::to_string( b ) );
 
- int status = solve( r , 0 , cutoff );
- check( ( status == Solver::kCutOff ) &&
-	close( bound( r , 0 ) , z[ 0 ] + dc , 1e-12 ) &&
-	( ! r.solver[ 0 ]->has_true_var_solution() ) ,
-	what + ": Solver 0 does not fence the node with no solve, status " +
-	std::to_string( status ) + ", bound " +
-	std::to_string( bound( r , 0 ) ) );
+ finish( r );
+ }
 
- status = solve( r , 1 , cutoff );
- const double b = bound( r , 1 );
- check( usable( status ) &&
-	( max ? ( b >= z[ 1 ] + dc - 1e-6 ) : ( b <= z[ 1 ] + dc + 1e-6 ) ) ,
-	what + ": Solver 1 gives no valid bound, status " +
+/*--------------------------------------------------------------------------*/
+
+static void test_cost( bool max , std::size_t k )
+{
+ const auto what = name( "cost" , max , k );
+ Run r;
+ start( r , max );
+ first_solve( r , k , max ? 2 : 1 , what );
+
+ r.cost[ max ? 1 : 0 ]->modify_coefficient( 0 , max ? 2.5 : 0.5 );
+ const int status = solve( r , k , max ? 2.25 : 0.75 );
+ const double b = bound( r , k );
+ check( ( status != Solver::kCutOff ) && usable( status ) &&
+	near( b , max ? 2.5 : 0.5 , 1e-5 ) ,
+	what + ": the node is fenced or the bound is wrong, status " +
 	std::to_string( status ) + ", bound " + std::to_string( b ) );
 
  finish( r );
@@ -258,49 +280,23 @@ static void test_constant( bool max )
 
 /*--------------------------------------------------------------------------*/
 
-static void test_cost( bool max )
+static void test_region( bool max , std::size_t k )
 {
- const std::string what = std::string( max ? "max" : "min" ) + ", cost";
- Run r;
- start( r , max );
- first_solve( r , max ? 2 : 1 , what );
-
- r.cost[ max ? 1 : 0 ]->modify_coefficient( 0 , max ? 2.5 : 0.5 );
- const double opt = max ? 2.5 : 0.5;
- for( std::size_t k = 0 ; k < 2 ; ++k ) {
-  const int status = solve( r , k , max ? 2.25 : 0.75 );
-  check( ( status != Solver::kCutOff ) && usable( status ) &&
-	 close( bound( r , k ) , opt , 1e-5 ) ,
-	 what + ": Solver " + std::to_string( k ) + " fences the node or "
-	 "gives a wrong bound, status " + std::to_string( status ) +
-	 ", bound " + std::to_string( bound( r , k ) ) );
-  }
-
- finish( r );
- }
-
-/*--------------------------------------------------------------------------*/
-
-static void test_region( bool max )
-{
- const std::string what = std::string( max ? "max" : "min" ) + ", region";
+ const auto what = name( "region" , max , k );
  Run r;
  start( r , max );
  auto x = r.x[ max ? 1 : 0 ];
  x->set_value( 0 );
  x->is_fixed( true );
- first_solve( r , max ? 1 : 2 , what );
+ first_solve( r , k , max ? 1 : 2 , what );
 
  x->is_fixed( false );
- const double opt = max ? 2 : 1;
- for( std::size_t k = 0 ; k < 2 ; ++k ) {
-  const int status = solve( r , k , 1.5 );
-  check( ( status != Solver::kCutOff ) && usable( status ) &&
-	 close( bound( r , k ) , opt , 1e-5 ) ,
-	 what + ": Solver " + std::to_string( k ) + " fences the node or "
-	 "gives a wrong bound, status " + std::to_string( status ) +
-	 ", bound " + std::to_string( bound( r , k ) ) );
-  }
+ const int status = solve( r , k , 1.5 );
+ const double b = bound( r , k );
+ check( ( status != Solver::kCutOff ) && usable( status ) &&
+	near( b , max ? 2 : 1 , 1e-5 ) ,
+	what + ": the node is fenced or the bound is wrong, status " +
+	std::to_string( status ) + ", bound " + std::to_string( b ) );
 
  finish( r );
  }
@@ -340,9 +336,11 @@ int main( void )
  try {
   test_parameter();
   for( bool max : { false , true } ) {
-   test_constant( max );
-   test_cost( max );
-   test_region( max );
+   for( std::size_t k : { 0 , 1 } ) {
+    test_constant( max , k );
+    test_cost( max , k );
+    test_region( max , k );
+    }
    }
   }
  catch( const std::exception & e ) {
