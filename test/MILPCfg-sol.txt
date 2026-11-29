@@ -1,10 +1,10 @@
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - -  MILPCfg-sol.txt  - - - - - - - - - - - - - - -
 #
-# The ComputeConfig of the :MILPSolver of test_partial_solution.cpp, both
-# that of each sub-Block [see InnerBSCfg-sol.txt] and that of the master
-# problem of the BundleSolver [see MPBCfg-sol.txt]: no log, every other
-# parameter at its default value.
+# The ComputeConfig of the :MILPSolver of test_partial_solution.cpp and of
+# test_delta_cutoff.cpp, both that of each sub-Block [see
+# InnerBSCfg-sol.txt] and that of the master problem of the BundleSolver
+# [see MPBCfg-sol.txt]: no log, every other parameter at its default value.
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
