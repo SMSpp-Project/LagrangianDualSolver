@@ -55,6 +55,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `get_int_par( intLogVerb )` of `PrimalProximalHeur` gives the value set,
+  the verbosity of `LagrangianDualSolver` taken 4 times as `set_par()` reads
+  it, not 16 times
+
 - `LagrangianDualRelaxationSolver::compute()` gives `kLowPrecision`, not the
   status of the Lagrangian Dual, for a node that it can neither branch nor
   fence when the Lagrangian Dual has stopped by a budget: a branch-and-bound

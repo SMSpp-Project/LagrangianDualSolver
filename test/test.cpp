@@ -49,7 +49,10 @@
  *
  * - intPushCostToOwner together with vintWhichPushCost, unsorted and with
  *   an index given twice, which has to give intPushCostToOwner 0 to the
- *   LagBFunction of the components listed and 1 to all the others.
+ *   LagBFunction of the components listed and 1 to all the others;
+ *
+ * - intLogVerb of PrimalProximalHeur, which has to read back as it was
+ *   set, the two bits of the heuristic and the rest of LagrangianDualSolver.
  *
  * The test needs nothing but the core SMS++ and this module; the
  * Configuration files are read from the working directory.
@@ -65,6 +68,7 @@
 #include <cmath>
 #include <iostream>
 #include <list>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -833,6 +837,22 @@ static void test_box_bound_constant( bool max )
  }
 
 /*--------------------------------------------------------------------------*/
+/// intLogVerb of PrimalProximalHeur reads back as it is set: v + 4 * w, v
+/// the verbosity of the heuristic and w that of LagrangianDualSolver
+
+static void test_heuristic_log_verbosity( void )
+{
+ std::unique_ptr< Solver > s( Solver::new_Solver( "PrimalProximalHeur" ) );
+ const auto par = s->int_par_str2idx( "intLogVerb" );
+ for( int value : { 0 , 1 , 2 , 3 , 4 , 7 , 12 , 14 , 25 } ) {
+  s->set_par( par , value );
+  check( s->get_int_par( par ) == value , "PrimalProximalHeur: intLogVerb "
+         "set to " + std::to_string( value ) + " reads back as " +
+         std::to_string( s->get_int_par( par ) ) );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
 /*---------------------------------- MAIN ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -851,6 +871,7 @@ int main( void )
   test_box_bound_constant( false );
   test_box_bound_constant( true );
   test_push_cost();
+  test_heuristic_log_verbosity();
   }
  catch( const std::exception & e ) {
   std::cout << "FAILED: exception " << e.what() << std::endl;
