@@ -178,6 +178,21 @@ class ProbeCDASolver : public CDASolver {
  void get_dual_solution( Configuration * solc = nullptr ) override {}
  void add_Modification( sp_Mod & mod ) override {}
 
+ /// intLogVerb is kept, so that what a Solver above passes is read back
+ using CDASolver::set_par;
+ void set_par( idx_type par , int value ) override {
+  if( par == intLogVerb )
+   LogVerb = value;
+  else
+   CDASolver::set_par( par , value );
+  }
+
+ [[nodiscard]] int get_int_par( idx_type par ) const override {
+  return( par == intLogVerb ? LogVerb : CDASolver::get_int_par( par ) );
+  }
+
+ int LogVerb = 0;
+
  SMSpp_insert_in_factory_h;
  };
 
@@ -843,6 +858,9 @@ static void test_box_bound_constant( bool max )
 static void test_heuristic_log_verbosity( void )
 {
  std::unique_ptr< Solver > s( Solver::new_Solver( "PrimalProximalHeur" ) );
+ // an inner Solver that keeps intLogVerb, the default one ignoring it
+ s->set_par( s->str_par_str2idx( "str_LDSlv_ISName" ) ,
+             std::string( "ProbeCDASolver" ) );
  const auto par = s->int_par_str2idx( "intLogVerb" );
  for( int value : { 0 , 1 , 2 , 3 , 4 , 7 , 12 , 14 , 25 } ) {
   s->set_par( par , value );
