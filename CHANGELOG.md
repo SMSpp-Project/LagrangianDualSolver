@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   formed, so that in a branch-and-bound the continuous relaxation is solved
   at the root and not at every node
 
+- `intDeltaCutOff` of `LagrangianDualRelaxationSolver`: `compute()` fences
+  the node with no solve, returning `kCutOff`, when the bound of its last
+  solve, recorded in the `LagrangianChange` that leads to it, plus the most
+  that the change of the Objective since then can lower it on the box of
+  the variables, is beyond the cutoff, provided that no Modification that
+  may change the feasible region has come in between, as in a
+  Branch-and-Bound within a Lagrangian relaxation, where only the costs
+  change; `delta_cutoff_test` checks it on a Block solved for real
+
 - `intHeurFreq` of `LagrangianDualRelaxationSolver`: the heuristic of
   `PrimalProximalHeur` runs at the first `compute()` and then at one every
   `intHeurFreq` of them, 0 meaning at the first only, the others solving

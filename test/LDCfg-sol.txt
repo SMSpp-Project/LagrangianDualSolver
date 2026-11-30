@@ -1,11 +1,12 @@
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - LDCfg-sol.txt - - - - - - - - - - - - - - - -
 #
-# The ComputeConfig of the LagrangianDualSolver of test_partial_solution.cpp:
-# the inner Solver is a BundleSolver, with no easy component, whose master
-# problem is solved as MPBCfg-sol.txt says, and each sub-Block is solved as
-# InnerBSCfg-sol.txt says; the sub-Block are not copied, so that the
-# solution is written in them directly.
+# The ComputeConfig of the LagrangianDualSolver of test_partial_solution.cpp
+# and of the LagrangianDualRelaxationSolver of test_delta_cutoff.cpp [see
+# BSPar-delta.txt]: the inner Solver is a BundleSolver, with no easy
+# component, whose master problem is solved as MPBCfg-sol.txt says, and each
+# sub-Block is solved as InnerBSCfg-sol.txt says; the sub-Block are not
+# copied, so that the solution is written in them directly.
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

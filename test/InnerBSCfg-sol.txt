@@ -1,8 +1,9 @@
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - InnerBSCfg-sol.txt  - - - - - - - - - - - - - -
 #
-# The BlockSolverConfig of each sub-Block of test_partial_solution.cpp,
-# i.e., of the inner Block of each LagBFunction of the Lagrangian Dual
+# The BlockSolverConfig of each sub-Block of test_partial_solution.cpp and
+# of test_delta_cutoff.cpp, i.e., of the inner Block of each LagBFunction
+# of the Lagrangian Dual
 # [see str_LagBF_BSCfg in LDCfg-sol.txt]: a GRBMILPSolver.
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

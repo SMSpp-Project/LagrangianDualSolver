@@ -44,6 +44,22 @@ if (TARGET SMS++::BundleSolver)
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 endif ()
 
+# ----- delta_cutoff_test --------------------------------------------------- #
+# intDeltaCutOff of LagrangianDualRelaxationSolver: the nodes fenced with no
+# solve after a change of the costs, and solved after one that the bound
+# does not survive, with the Lagrangian Dual solved for real as in
+# partial_solution_test; it reads BSPar-delta.txt and the files it names
+# from the working directory
+if (TARGET SMS++::BundleSolver)
+    add_executable(delta_cutoff_test test_delta_cutoff.cpp)
+    target_link_libraries(delta_cutoff_test PRIVATE
+                          SMS++::LagrangianDualSolver
+                          SMS++::BundleSolver)
+    add_test(NAME delta_cutoff_test
+             COMMAND delta_cutoff_test
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+endif ()
+
 # ----- the label of this module's tests ------------------------------------ #
 
 # The label lets the module CI select exactly the tests exercising this module

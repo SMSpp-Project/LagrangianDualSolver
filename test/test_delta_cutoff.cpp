@@ -1,0 +1,360 @@
+/*--------------------------------------------------------------------------*/
+/*---------------------- File test_delta_cutoff.cpp ------------------------*/
+/*--------------------------------------------------------------------------*/
+/** @file
+ * Checks intDeltaCutOff of LagrangianDualRelaxationSolver, which fences a
+ * node with no solve when the bound of its last solve, changed by what the
+ * change of the Objective since then can change it, is beyond the cutoff.
+ * The Block is
+ *
+ *     R    the row x_0 + x_1 >= 1 (<= 1 when maximizing), relaxed
+ *     |- C0    x_0 binary , cost 1
+ *     `- C1    x_1 binary , cost 2
+ *
+ * whose Lagrangian Dual is solved for real by one of the two Solver of
+ * BSPar-delta.txt, the first with intDeltaCutOff 1 and the second with the
+ * default 0, at the node that a LagrangianChange of its own leads to (the
+ * bound x_0 <= 1, which changes nothing), each case on a Block of its own
+ * and with one Solver at a time. After a first solve, whose bound z is
+ * recorded, the Block is changed and the cutoff is set, as a
+ * Branch-and-Bound does, before the node is solved again:
+ *
+ * - the constant term of the Objective of C0 increased by 10 (decreased by
+ *   10 when maximizing), with the cutoff at 5 (-5): the first Solver fences
+ *   the node with no solve, its bound being z + 10 (z - 10) and with no
+ *   solution, while the second solves it, giving a bound no better than
+ *   that;
+ *
+ * - the cost of x_0 from 1 to 0.5 (that of x_1 from 2 to 2.5 when
+ *   maximizing), which leaves z - 0.5 (z + 0.5) on the box, the optimum,
+ *   with the cutoff at 0.75 (2.25): neither Solver fences the node;
+ *
+ * - x_0 (x_1 when maximizing) fixed to 0 before the first solve and unfixed
+ *   after it, a change of the region, with the cutoff at 1.5: z is 2 (1),
+ *   and the node, whose optimum is now 1 (2), is fenced by neither Solver,
+ *   which a bound kept across the change would do.
+ *
+ * Each case is run on a minimization and on a maximization problem; the
+ * value of intDeltaCutOff that each Solver reads back is checked, and so is
+ * that a value other than 0 and 1 is refused.
+ *
+ * \author Donato Meoli \n
+ *         Dipartimento di Informatica \n
+ *         Universita' di Pisa \n
+ */
+
+/*--------------------------------------------------------------------------*/
+/*------------------------------ INCLUDES ----------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "AbstractBlock.h"
+
+#include "BlockSolverConfig.h"
+
+#include "FRealObjective.h"
+
+#include "FRowConstraint.h"
+
+#include "LagrangianDualRelaxationSolver.h"
+
+#include "LinearFunction.h"
+
+/*--------------------------------------------------------------------------*/
+
+using namespace SMSpp_di_unipi_it;
+
+using LDRS = LagrangianDualRelaxationSolver;
+
+static const double INF = Inf< double >();
+
+static int failures = 0;  // number of failed checks
+
+/*--------------------------------------------------------------------------*/
+
+static void check( bool ok , const std::string & what )
+{
+ if( ! ok ) {
+  ++failures;
+  std::cout << "FAILED: " << what << std::endl;
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+/// whether a is b up to the relative tolerance tol
+
+static bool near( double a , double b , double tol )
+{
+ return( std::abs( a - b ) <= tol * std::max( 1.0 , std::abs( b ) ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// whether the status of compute() gives a bound of the node
+
+static bool usable( int status )
+{
+ return( ( status >= Solver::kOK ) &&
+	 ( ( status < Solver::kError ) || ( status == Solver::kLowPrecision ) ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the Block, the Solver of BSPar-delta.txt registered to it, and the node
+/// of each of them
+
+struct Run {
+ AbstractBlock * root = nullptr;
+ std::vector< ColVariable * > x;        ///< x_0 , x_1
+ std::vector< LinearFunction * > cost;  ///< the Objective of C0 , C1
+ BlockSolverConfig * bsc = nullptr;     ///< clear()-ed, to unregister them
+ std::vector< LDRS * > solver;
+ std::vector< std::unique_ptr< LagrangianChange > > node;
+ bool max = false;
+ };
+
+/*--------------------------------------------------------------------------*/
+
+static void start( Run & r , bool max )
+{
+ r.max = max;
+ r.root = new AbstractBlock;
+ const double c[] = { 1 , 2 };
+ for( int i = 0 ; i < 2 ; ++i ) {
+  auto b = new AbstractBlock( r.root );
+  r.root->add_nested_Block( b );
+  auto x = new ColVariable;
+  x->set_type( ColVariable::kBinary );
+  b->add_static_variable( * x , "x" );
+  auto lf = new LinearFunction(
+			    LinearFunction::v_coeff_pair{ { x , c[ i ] } } );
+  auto of = new FRealObjective( b , lf );
+  of->set_sense( max ? Objective::eMax : Objective::eMin );
+  b->set_objective( of );
+  r.x.push_back( x );
+  r.cost.push_back( lf );
+  }
+
+ auto link = new FRowConstraint;
+ link->set_function( new LinearFunction( LinearFunction::v_coeff_pair{
+				 { r.x[ 0 ] , 1.0 } , { r.x[ 1 ] , 1.0 } } ) );
+ link->set_lhs( max ? - INF : 1 );
+ link->set_rhs( max ? 1 : INF );
+ r.root->add_static_constraint( * link , "link" );
+
+ auto of = new FRealObjective( r.root , new LinearFunction() );
+ of->set_sense( max ? Objective::eMax : Objective::eMin );
+ r.root->set_objective( of );
+
+ auto c0 = Configuration::deserialize( "BSPar-delta.txt" );
+ r.bsc = dynamic_cast< BlockSolverConfig * >( c0 );
+ if( ! r.bsc ) {
+  delete c0;
+  throw( std::invalid_argument( "BSPar-delta.txt does not hold a "
+				"BlockSolverConfig" ) );
+  }
+ r.bsc->apply( r.root );
+ r.bsc->clear();
+
+ for( auto s : r.root->get_registered_solvers() ) {
+  auto ldrs = dynamic_cast< LDRS * >( s );
+  if( ! ldrs )
+   throw( std::invalid_argument( "BSPar-delta.txt registers a Solver that "
+				 "is not a LagrangianDualRelaxationSolver" ) );
+  r.solver.push_back( ldrs );
+  auto chg = std::make_unique< LagrangianChange >( AbstractChange::eChgUB ,
+		  std::vector< double >{ 1 } ,
+		  std::vector< AbstractPath >{ AbstractPath( r.x[ 0 ] ,
+							     r.root ) } );
+  chg->set_center( std::make_shared< const LagrangianChange::Center >() );
+  r.node.push_back( std::move( chg ) );
+  }
+ if( r.solver.size() != 2 )
+  throw( std::invalid_argument( "BSPar-delta.txt does not register two "
+				"Solver" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+static void finish( Run & r )
+{
+ r.bsc->apply( r.root );
+ delete r.bsc;
+ delete r.root;
+ }
+
+/*--------------------------------------------------------------------------*/
+/// solve the node of the k-th Solver with the given cutoff, as a
+/// Branch-and-Bound does: the Change that leads to it, the cutoff, compute()
+
+static int solve( Run & r , std::size_t k , double cutoff )
+{
+ auto s = r.solver[ k ];
+ s->apply( r.node[ k ].get() , false );
+ s->set_par( r.max ? Solver::dblLwCutOff : Solver::dblUpCutOff , cutoff );
+ return( s->compute() );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the bound of the node of the k-th Solver, on the side of the relaxation
+
+static double bound( Run & r , std::size_t k )
+{
+ return( r.max ? r.solver[ k ]->get_ub() : r.solver[ k ]->get_lb() );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the first solve of the node of the k-th Solver, whose bound has to be z
+
+static double first_solve( Run & r , std::size_t k , double z ,
+			   const std::string & what )
+{
+ const int status = solve( r , k , r.max ? - INF : INF );
+ const double b = bound( r , k );
+ check( usable( status ) && near( b , z , 1e-6 ) ,
+	what + ": first solve, status " + std::to_string( status ) +
+	", bound " + std::to_string( b ) );
+ return( b );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the name of a case, with the sense and the Solver
+
+static std::string name( const char * c , bool max , std::size_t k )
+{
+ return( std::string( max ? "max" : "min" ) + ", " + c + ", Solver " +
+	 std::to_string( k ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+static void test_constant( bool max , std::size_t k )
+{
+ const auto what = name( "constant" , max , k );
+ Run r;
+ start( r , max );
+ const double z = first_solve( r , k , max ? 2 : 1 , what );
+
+ const double dc = max ? -10 : 10;
+ r.cost[ 0 ]->set_constant_term( dc );
+ const int status = solve( r , k , max ? -5 : 5 );
+ const double b = bound( r , k );
+ if( k == 0 )  // fenced with no solve
+  check( ( status == Solver::kCutOff ) && near( b , z + dc , 1e-12 ) &&
+	 ( ! r.solver[ k ]->has_true_var_solution() ) ,
+	 what + ": the node is not fenced with no solve, status " +
+	 std::to_string( status ) + ", bound " + std::to_string( b ) );
+ else          // solved, with a valid bound
+  check( usable( status ) &&
+	 ( max ? ( b >= z + dc - 1e-6 ) : ( b <= z + dc + 1e-6 ) ) ,
+	 what + ": no valid bound, status " + std::to_string( status ) +
+	 ", bound " + std::to_string( b ) );
+
+ finish( r );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+static void test_cost( bool max , std::size_t k )
+{
+ const auto what = name( "cost" , max , k );
+ Run r;
+ start( r , max );
+ first_solve( r , k , max ? 2 : 1 , what );
+
+ r.cost[ max ? 1 : 0 ]->modify_coefficient( 0 , max ? 2.5 : 0.5 );
+ const int status = solve( r , k , max ? 2.25 : 0.75 );
+ const double b = bound( r , k );
+ check( ( status != Solver::kCutOff ) && usable( status ) &&
+	near( b , max ? 2.5 : 0.5 , 1e-5 ) ,
+	what + ": the node is fenced or the bound is wrong, status " +
+	std::to_string( status ) + ", bound " + std::to_string( b ) );
+
+ finish( r );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+static void test_region( bool max , std::size_t k )
+{
+ const auto what = name( "region" , max , k );
+ Run r;
+ start( r , max );
+ auto x = r.x[ max ? 1 : 0 ];
+ x->set_value( 0 );
+ x->is_fixed( true );
+ first_solve( r , k , max ? 1 : 2 , what );
+
+ x->is_fixed( false );
+ const int status = solve( r , k , 1.5 );
+ const double b = bound( r , k );
+ check( ( status != Solver::kCutOff ) && usable( status ) &&
+	near( b , max ? 2 : 1 , 1e-5 ) ,
+	what + ": the node is fenced or the bound is wrong, status " +
+	std::to_string( status ) + ", bound " + std::to_string( b ) );
+
+ finish( r );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+static void test_parameter( void )
+{
+ Run r;
+ start( r , false );
+ const auto par = LDRS::intDeltaCutOff;
+ check( ( r.solver[ 0 ]->get_int_par( par ) == 1 ) &&
+	( r.solver[ 1 ]->get_int_par( par ) == 0 ) &&
+	( r.solver[ 1 ]->get_dflt_int_par( par ) == 0 ) ,
+	"intDeltaCutOff is not read back as set" );
+ check( ( r.solver[ 1 ]->int_par_str2idx( "intDeltaCutOff" ) == par ) &&
+	( r.solver[ 1 ]->int_par_idx2str( par ) == "intDeltaCutOff" ) ,
+	"intDeltaCutOff has not its name" );
+ for( int value : { -1 , 2 } ) {
+  bool refused = false;
+  try {
+   r.solver[ 1 ]->set_par( par , value );
+   }
+  catch( const std::invalid_argument & ) {
+   refused = true;
+   }
+  check( refused , "intDeltaCutOff " + std::to_string( value ) +
+	 " is not refused" );
+  }
+ finish( r );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int main( void )
+{
+ try {
+  test_parameter();
+  for( bool max : { false , true } ) {
+   for( std::size_t k : { 0 , 1 } ) {
+    test_constant( max , k );
+    test_cost( max , k );
+    test_region( max , k );
+    }
+   }
+  }
+ catch( const std::exception & e ) {
+  std::cout << "FAILED: exception " << e.what() << std::endl;
+  ++failures;
+  }
+
+ if( failures )
+  std::cout << failures << " checks failed" << std::endl;
+ else
+  std::cout << "All tests passed!!" << std::endl;
+ return( failures ? 1 : 0 );
+ }
+
+/*--------------------------------------------------------------------------*/
+/*---------------------- End File test_delta_cutoff.cpp --------------------*/
+/*--------------------------------------------------------------------------*/
