@@ -742,7 +742,7 @@ class PrimalProximalHeur : public LagrangianDualSolver
    case( intMaxSol ):   return( f_MaxSol );
    case( intLogVerb ):  return( logVerb +
                                 ( LagrangianDualSolver::get_int_par( par )
-                                  << 4 ) );
+                                  << 2 ) );
    case( intMaxIter ):  return( maxIter );
    case( intUseWarmStartPSol ): return( UseWSPSol );
    case( intRecoveryMIPStart ):  return( RecMIPStart ? 1 : 0 );
