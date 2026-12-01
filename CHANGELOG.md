@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `strNodeISCfg` of `LagrangianDualRelaxationSolver`, the file of a
+  `ComputeConfig` that the inner `Solver` is given at every `compute()` after
+  the first one since `set_Block()`, i.e., at the nodes of a Branch-and-Bound
+  whose root is the first call, e.g., fewer iterations and a coarser accuracy
+  than at the root; the inner `Solver` gets back its `ComputeConfig` at the
+  next first call
+
 - `intWarmStartOnce` of `PrimalProximalHeur`, which runs the warm start of
   `strWarmStartBSC` once, in `set_Block()`, before the Lagrangian Dual is
   formed, so that in a branch-and-bound the continuous relaxation is solved
