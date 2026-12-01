@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `intWarmStartOnce` of `PrimalProximalHeur`, which runs the warm start of
+  `strWarmStartBSC` once, in `set_Block()`, before the Lagrangian Dual is
+  formed, so that in a branch-and-bound the continuous relaxation is solved
+  at the root and not at every node
+
+- `intDeltaCutOff` of `LagrangianDualRelaxationSolver`: `compute()` fences
+  the node with no solve, returning `kCutOff`, when the bound of its last
+  solve, recorded in the `LagrangianChange` that leads to it, plus the most
+  that the change of the Objective since then can lower it on the box of
+  the variables, is beyond the cutoff, provided that no Modification that
+  may change the feasible region has come in between, as in a
+  Branch-and-Bound within a Lagrangian relaxation, where only the costs
+  change; `delta_cutoff_test` checks it on a Block solved for real
+
 - `intRowScaling` of `LagrangianDualSolver`: with 1 each relaxed
   constraint enters its Lagrangian term, and the Objective of the
   Lagrangian Dual, multiplied by a factor computed from the structure of
@@ -40,6 +54,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the primal recovery of `PrimalProximalHeur` takes the solution of a
+  Solver of `strRecoveryBSC` that returns `kLowPrecision`, as a heuristic
+  that has found one does, besides those of the status in [ `kOK` ,
+  `kError` )
+
 - the makefiles give the shared library of the module by default, a DLL on
   Windows, as CMake does, and its objects with `SMSppSTATIC` [see
   `lib/makefile-shared` of SMS++]
@@ -68,6 +87,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `GetModuleHandleExW()`, with no test on the operating system
 
 ### Fixed
+
+- `get_int_par( intLogVerb )` of `PrimalProximalHeur` gives the value set,
+  the verbosity of `LagrangianDualSolver` taken 4 times as `set_par()` reads
+  it, not 16 times
+
+- `LagrangianDualRelaxationSolver::compute()` gives `kLowPrecision`, not the
+  status of the Lagrangian Dual, for a node that it can neither branch nor
+  fence when the Lagrangian Dual has stopped by a budget: a branch-and-bound
+  that branches on partial results branched such a node, cut by its time
+  limit, and `branch()` threw for want of a fractional variable
+
+- `LagrangianDualRelaxationSolver` queues the parent multipliers while
+  navigating the search tree and restores them only before the next inner
+  solve, with newer coordinates set to zero; the restart requested through
+  `intRstAlg` lasts for that solve only, including cutoff and error exits
+  and the inner iterations of `PrimalProximalHeur`
+
+- strong branching starts both children from the same parent multipliers,
+  queues that centre again afterwards, and undoes each trial branch also
+  when its solve throws
+
+- with `eMaster`, the Solver owns the added bound multipliers until the
+  dual is dismantled, and rebuilding it clears the node-specific state
+
+- the `dblMaxTime` of `PrimalProximalHeur` bounds every Solver it runs, the
+  recovery ones included, each given the minimum between its own time limit
+  and what is left to the heuristic, and not run when nothing is, its stage
+  then failing, the iterations keeping for the final recovery its own time
+  limit, up to half of the budget; the recovery ran with its own time limit
+  only, so that the heuristic, and a `BranchAndXSolver` that gives it the
+  time left to it, could go well past their budget
+
+- the warm start of `PrimalProximalHeur` reaches the inner Solver: the
+  multipliers were written in the Lambda Variables after the inner Solver
+  had read them, when it was attached, so that the Lagrangian Dual started
+  from where it was before the warm start; the inner Solver is attached
+  again after them
 
 - `PrimalProximalHeur` threw out of `compute()` when the convexified
   solution gave a Variable fixed by a branching another value than the one

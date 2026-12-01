@@ -98,37 +98,36 @@ namespace SMSpp_di_unipi_it
  *   or make any direct reference to any of its data.
  *
  * The reason for the last requirement is that LagrangianDualSolver may
- * "cheat" on (B): it stealthily constructs a new Block LB corresponding to
- * its Lagrangian Dual, possibly "physically moving" the sub-Block of (B)
- * inside it while not changing the pointers in (B). In fact, LB is
- * constructed with as many sub-Block as those of (B); for each sub-Block
- * (B_i) of (B) a sub-Block (LB_i) of (LB) is constructed. (LB_i) is empty
- * save for a FRealObjective that contains a LagBFunction; in turn, (B_i) is
- * set as the Block inside that LagBFunction. That is, the father of (B_i) is
- * set to the LagBFunction in (LB_i) (which is both a Function and a Block,
- * hence can be a father), while (B) still "believes" that (B_i) remains its
- * sub-Block. This is undone when the LagrangianDualSolver is unregistered
- * from (B). Consistency is kept, in that any Modification coming from (B_i)
- * is also "forwarded" to (B) by the trick of setting (B) as the father Block
- * of the LagBFunction, exploiting the support that LagBFunction provides for
- * this (somewhat tricky) use case. Note that these Modification also reach
- * the LagBFunction, where they are "translated" into FunctionMod; these are
- * then forwarded to (LB_i) (which Observe-s the LagBFunction via the
+ * "cheat" on (B): it stealthily constructs a new Block (LB) corresponding to
+ * its Lagrangian Dual, with one sub-Block (LB_i) for each component (B_i),
+ * i.e., each sub-Block of (B) or, with intRecursive, each of the Block at
+ * which the decomposition stops. (LB_i) is empty save for a FRealObjective
+ * that contains a LagBFunction, whose inner Block is (B_i) itself,
+ * "physically moved" there while the pointers in (B) are not changed. The
+ * move lasts only while LagrangianDualSolver holds the components, i.e.,
+ * within compute(), get_var_solution() and get_dual_solution(): then the
+ * father of (B_i) is the LagBFunction in (LB_i) (which is both a Function
+ * and a Block, hence can be a father), or the MasterProblemBlock of the
+ * inner Solver where the component is easy, while (B) still "believes" that
+ * (B_i) is its descendant. The rest of the time each (B_i) is given back to
+ * its original father, so that (B) is whole for any other Solver attached
+ * to it, another LagrangianDualSolver included; the Modification that (B_i)
+ * issues meanwhile reach (B) and its Solver as usual, and are kept aside to
+ * be handed to the LagBFunction when the components are held again. While
+ * they are held, consistency is kept by setting (B) as the father Block of
+ * the LagBFunction, exploiting the support that LagBFunction provides for
+ * this (somewhat tricky) use case: any Modification coming from (B_i)
+ * reaches the LagBFunction, where it is "translated" into FunctionMod that
+ * are forwarded to (LB_i) (which Observe-s the LagBFunction via the
  * FRealObjective) and then to (LB) and all the Solver registered to it (not
- * to any Solver registered to the LagBFunction, since there must not be any).
- * Thus, the Modification reach both (LB) (having been properly "translated")
- * and the original father (B) of (B_i). This also has the advantage of partly
- * reconstructing the two-way link between (B) and the (B_i): not only "going
- * down from (B) one reaches the (B_i)", but also "going up from the (B_i) one
- * eventually gets to (B)". The mapping is not perfectly kept since (B_i) is a
- * "grandson" of (B) rather than a "son" (the LagBFunction having been slotted
- * in the middle), but this is still good enough for any operation that just
- * requires to be able to eventually reach up (B) from (B_i) up the father
- * Block chain. An important example of such an operation is
+ * to any Solver registered to the LagBFunction, since there must not be
+ * any), and it is also "forwarded" to (B). Going up the father Block chain
+ * from (B_i) one therefore still eventually gets to (B), the LagBFunction
+ * having been slotted in the middle, which is good enough for any operation
+ * that just requires to reach up (B) from (B_i); an important example is
  * MILPSolver::is_mine(), which checks if a given Block is a sub-Block of the
- * one the MILPSolver is registered to. By the above trick the operation still
- * works even if a LagrangianDualSolver has been registered to (B) before the
- * MILPSolver is (while otherwise it would break).
+ * one the MILPSolver is registered to. All this is undone when the
+ * LagrangianDualSolver is unregistered from (B).
  *
  * In case this is still not enough, i.e., something in (B) or in any other
  * Solver attached to it requires to keep the original father-son relationship

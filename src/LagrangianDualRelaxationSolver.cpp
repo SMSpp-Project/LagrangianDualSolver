@@ -29,11 +29,17 @@
 
 #include <cctype>
 
+#include <functional>
+
 #include <unordered_map>
 
 #include <unordered_set>
 
 #include "LagrangianDualRelaxationSolver.h"
+
+#include "FRealObjective.h"
+
+#include "LinearFunction.h"
 
 /*--------------------------------------------------------------------------*/
 /*------------------------- NAMESPACE AND USING ----------------------------*/
@@ -63,10 +69,89 @@ SMSpp_insert_in_factory_cpp_0( LagrangianDualRelaxationSolver );
 
 SMSpp_insert_in_factory_cpp_0( LagrangianChange );
 
+namespace
+{
+
+// Run cleanup on every exit, including stack unwinding. The actions below
+// restore an existing parameter, queue a shared snapshot, or undo a branch.
+template< class Action >
+class ScopeExit
+{
+ public:
+ explicit ScopeExit( Action action ) : f_action( std::move( action ) ) { }
+ ScopeExit( const ScopeExit & ) = delete;
+ ScopeExit & operator=( const ScopeExit & ) = delete;
+ ~ScopeExit() noexcept( noexcept( f_action() ) ) { f_action(); }
+
+ private:
+ Action f_action;
+ };
+
+// A restart is scoped to exactly one solve, including its error exits.
+// PPH dispatches its inner iterations through compute_inner_solver(); the
+// no-binary path and strong branching solve through LagrangianDualSolver.
+class RestartParameter
+{
+ public:
+ RestartParameter( CDASolver * solver , bool & pending ) : f_solver( solver ) {
+  if( ! pending )
+   return;
+  const auto par = solver->int_par_str2idx( "intRstAlg" );
+  if( par != Inf< ThinComputeInterface::idx_type >() ) {
+   const int saved = solver->get_int_par( par );
+   solver->set_par( par , saved | 2 | 4 );
+   f_par = par;
+   f_saved = saved;
+   }
+  pending = false;
+  }
+ RestartParameter( const RestartParameter & ) = delete;
+ RestartParameter & operator=( const RestartParameter & ) = delete;
+ ~RestartParameter() {
+  if( f_par != Inf< ThinComputeInterface::idx_type >() )
+   f_solver->set_par( f_par , f_saved );
+  }
+
+ private:
+ CDASolver * f_solver;
+ ThinComputeInterface::idx_type f_par =
+   Inf< ThinComputeInterface::idx_type >();
+ int f_saved = 0;
+ };
+
+}  // anonymous namespace
+
 /*--------------------------------------------------------------------------*/
 /*---------------- METHODS OF LagrangianDualRelaxationSolver ---------------*/
 /*--------------------------------------------------------------------------*/
 /*-------------------------- OTHER INITIALIZATIONS -------------------------*/
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualRelaxationSolver::set_Block( Block * block )
+{
+ // The base class destroys the old LagBFunction and their terms. Forget
+ // the non-owning pointers first; keep their multipliers alive until the
+ // old dual and its inner Solver have been detached and destroyed.
+ map_varToLF.clear();
+ f_restart_pending = false;
+ f_requested_center.reset();
+ f_fresh_center.reset();
+ f_pending.reset();
+ f_estimates.clear();
+ f_pc = PseudoCosts();
+ f_n_branch = 0;
+ f_ncompute = 0;
+ f_solved = false;
+ f_NoHeur = false;
+ // the records of the nodes refer to the old Block
+ f_node = nullptr;
+ f_costs.reset();
+ f_delta_bound = std::numeric_limits< double >::quiet_NaN();
+ ++f_region_epoch;
+ PrimalProximalHeur::set_Block( block );
+ f_bound_multipliers.clear();
+ }
+
 /*--------------------------------------------------------------------------*/
 
 void LagrangianDualRelaxationSolver::set_par( idx_type par , int value )
@@ -87,8 +172,26 @@ void LagrangianDualRelaxationSolver::set_par( idx_type par , int value )
 				  "intHeurFreq is negative" ) );
    f_heur_freq = value;
    break;
+  case( intDeltaCutOff ):
+   if( ( value < 0 ) || ( value > 1 ) )
+    throw( std::invalid_argument( "LagrangianDualRelaxationSolver::set_par: "
+				  "intDeltaCutOff is neither 0 nor 1" ) );
+   f_delta_cutoff = value;
+   break;
   default: PrimalProximalHeur::set_par( par , value );
   }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualRelaxationSolver::set_par( idx_type par , double value )
+{
+ if( par == dblUpCutOff )
+  f_up_cutoff = value;
+ else
+  if( par == dblLwCutOff )
+   f_lw_cutoff = value;
+ PrimalProximalHeur::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -101,6 +204,7 @@ int LagrangianDualRelaxationSolver::get_dflt_int_par( idx_type par ) const
   case( intStrongCands ):    return( 10 );
   case( intBranchEstimate ): return( 0 );
   case( intHeurFreq ):       return( 1 );
+  case( intDeltaCutOff ):    return( 0 );
   default: return( PrimalProximalHeur::get_dflt_int_par( par ) );
   }
  }
@@ -115,6 +219,7 @@ int LagrangianDualRelaxationSolver::get_int_par( idx_type par ) const
   case( intStrongCands ):    return( f_strong_cands );
   case( intBranchEstimate ): return( f_branch_estimate );
   case( intHeurFreq ):       return( f_heur_freq );
+  case( intDeltaCutOff ):    return( f_delta_cutoff );
   default: return( PrimalProximalHeur::get_int_par( par ) );
   }
  }
@@ -134,6 +239,8 @@ Solver::idx_type LagrangianDualRelaxationSolver::int_par_str2idx(
   return( intBranchEstimate );
  if( name == "intHeurFreq" )
   return( intHeurFreq );
+ if( name == "intDeltaCutOff" )
+  return( intDeltaCutOff );
  return( PrimalProximalHeur::int_par_str2idx( name ) );
  }
 
@@ -147,12 +254,14 @@ const std::string & LagrangianDualRelaxationSolver::int_par_idx2str(
  static const std::string cands = "intStrongCands";
  static const std::string estimate = "intBranchEstimate";
  static const std::string heur = "intHeurFreq";
+ static const std::string delta = "intDeltaCutOff";
  switch( par ) {
   case( intApplyStrategy ):  return( apply );
   case( intBranchStrategy ): return( branch );
   case( intStrongCands ):    return( cands );
   case( intBranchEstimate ): return( estimate );
   case( intHeurFreq ):       return( heur );
+  case( intDeltaCutOff ):    return( delta );
   default: return( PrimalProximalHeur::int_par_idx2str( par ) );
   }
  }
@@ -307,17 +416,95 @@ void LagrangianDualRelaxationSolver::set_global_information(
  }  // end( LagrangianDualRelaxationSolver::set_global_information )
 
 /*--------------------------------------------------------------------------*/
+
+void LagrangianDualRelaxationSolver::add_Modification( sp_Mod & mod )
+{
+ // one that may change the region, from outside this Solver, makes the
+ // bounds recorded so far unusable [see intDeltaCutOff]; the changes of a
+ // GroupModification are those of its parts
+ if( f_delta_cutoff && ( f_own == 0 ) ) {
+  std::function< bool( const Modification & ) > region =
+   [ & ]( const Modification & m ) -> bool {
+   if( auto g = dynamic_cast< const GroupModification * >( & m ) ) {
+    for( const auto & sub : g->sub_Modifications() )
+     if( region( *sub ) )
+      return( true );
+    return( false );
+    }
+   return( m.may_shrink_region() || m.may_grow_region() );
+   };
+  if( region( *mod ) )
+   ++f_region_epoch;
+  }
+
+ PrimalProximalHeur::add_Modification( mod );
+
+ }  // end( LagrangianDualRelaxationSolver::add_Modification )
+
+/*--------------------------------------------------------------------------*/
 /*--------------------- METHODS FOR SOLVING THE MODEL ----------------------*/
+/*--------------------------------------------------------------------------*/
+
+int LagrangianDualRelaxationSolver::compute_inner_solver( bool changedvars )
+{
+ prepare_center();
+ RestartParameter restart( InnerSolver , f_restart_pending );
+ return( PrimalProximalHeur::compute_inner_solver( changedvars ) );
+ }
+
 /*--------------------------------------------------------------------------*/
 
 int LagrangianDualRelaxationSolver::compute( bool changedvars )
 {
+ ++f_own;
+ ScopeExit own( [ this ] { --f_own; } );
+ // the node of the last apply() is that of this call only: a Change may not
+ // outlive its node
+ ScopeExit consume( [ this ] { f_node = nullptr; } );
+
+ // the node may be fenced by the bound of its last solve and the change of
+ // the Objective since then [see intDeltaCutOff]; this is no solve, and
+ // the count of the heuristic, the pseudocosts and the branching are left
+ // as they are
+ f_delta_bound = std::numeric_limits< double >::quiet_NaN();
+ if( f_delta_cutoff ) {
+  auto now = costs();
+  if( ! ( now && f_costs && ( *now == *f_costs ) ) )
+   f_costs = std::move( now );  // a new one, shared by the records under it
+  if( fence_by_delta() ) {
+   f_pending.reset();
+   f_solved = false;
+   return( kCutOff );
+   }
+  }
+
  // the heuristic runs at the first call and at one every f_heur_freq
  f_NoHeur = ( f_ncompute > 0 ) &&
             ( ( f_heur_freq == 0 ) || ( f_ncompute % f_heur_freq != 0 ) );
  ++f_ncompute;
  f_solved = false;
- const int status = PrimalProximalHeur::compute( changedvars );
+ int status;
+ if( NumStatVar == 0 ) {
+  // PPH delegates this single solve to LagrangianDualSolver, bypassing the
+  // hook used by its proximal iterations.
+  prepare_center();
+  RestartParameter restart( InnerSolver , f_restart_pending );
+  status = PrimalProximalHeur::compute( changedvars );
+  }
+ else
+  status = PrimalProximalHeur::compute( changedvars );
+
+ // the bound of the node, if valid, is recorded with the Objective it has
+ // been computed with [see intDeltaCutOff]
+ if( f_delta_cutoff && f_node && f_costs &&
+     ( ( status == kCutOff ) ||
+       ( ( status >= kOK ) &&
+	 ( ( status < kError ) || ( status == kLowPrecision ) ) ) ) ) {
+  const double bound = f_max ? PrimalProximalHeur::get_ub()
+                             : PrimalProximalHeur::get_lb();
+  if( std::isfinite( bound ) )
+   f_node->set_record( { this , bound , f_costs , f_region_epoch.load() } );
+  }
 
  // the bound of a child just after its parent branched is an observation
  // of the pseudocost of the variable branched upon [see intBranchEstimate];
@@ -334,29 +521,26 @@ int LagrangianDualRelaxationSolver::compute( bool changedvars )
  if( status == kCutOff )
   return( status );
 
- // the restart that restore_center() asked for is over
- if( f_rst_alg >= 0 ) {
-  InnerSolver->set_par( InnerSolver->int_par_str2idx( "intRstAlg" ) ,
-			f_rst_alg );
-  f_rst_alg = -1;
-  }
-
- // the multipliers are now those of this node [see apply()]
- f_fresh_center = nullptr;
-
  const bool done = ( status >= kOK ) &&
                    ( ( status == kLowPrecision ) || ( status < kError ) );
  if( ! done )
   return( status );
 
- // without the convexified solution (say, the master problem of the inner
- // Solver failed, leaving no linearization to combine) the node cannot be
- // branched: what the inner Solver returned is said, or kError if it said
- // kOK
+ // a node that can be neither branched nor fenced says kLowPrecision when
+ // the Lagrangian Dual has stopped short of its accuracy (by a budget, say):
+ // a status in ( kOK , kError ) would let a caller that branches on partial
+ // results branch it, and branch() has nothing to branch upon
  const int ld_status = get_Lagrangian_initial_status();
+ const int partial = ( ld_status > kOK ) && ( ld_status < kError ) ?
+                     int( kLowPrecision ) : ld_status;
+
+ // without the convexified solution (say, the master problem of the inner
+ // Solver failed, leaving no linearization to combine, or the time ran out
+ // before it was formed) the node cannot be branched: what the inner Solver
+ // returned is said, as above, or kError if it said kOK
  const auto & sol = get_Lagrangian_convexified_solution();
  if( sol.size() != NumStatVar )
-  return( ld_status == kOK ? int( kError ) : ld_status );
+  return( ld_status == kOK ? int( kError ) : partial );
 
  // the node is branched on a variable fractional in the convexified
  // solution, among those branched upon, as candidates() does
@@ -372,11 +556,10 @@ int LagrangianDualRelaxationSolver::compute( bool changedvars )
  // solution is within the accuracy of its bound (the convexified solution
  // itself, if integral and feasible [see PrimalProximalHeur::compute()]),
  // and branch() gives no Change; otherwise it can be neither branched nor
- // fenced, and the status is that of the Lagrangian Dual (stopped by a
- // budget, say), or kLowPrecision if it is solved but a variable not
- // branched upon is fractional, or the integral solution is not feasible
+ // fenced, and the status is kLowPrecision, as above, or that of the
+ // Lagrangian Dual if it has failed
  if( ld_status != kOK )
-  return( ld_status );
+  return( partial );
  if( ! gap_closed() )
   return( kLowPrecision );
  f_solved = true;
@@ -421,6 +604,8 @@ Solution * LagrangianDualRelaxationSolver::get_true_solution(
 
 std::vector< Change * > LagrangianDualRelaxationSolver::branch( void )
 {
+ ++f_own;
+ ScopeExit own( [ this ] { --f_own; } );
  if( f_solved )
   return( std::vector< Change * >() );
  auto cands = candidates();
@@ -578,23 +763,23 @@ std::vector< LagrangianDualRelaxationSolver::StrongEval >
 LagrangianDualRelaxationSolver::strong_branching(
 					       const std::vector< Cand > & cands )
 {
+ const auto parent_center = f_requested_center ? f_requested_center : center();
+ ScopeExit restore_parent(
+   [ & ]() noexcept { f_requested_center = parent_center; } );
+
  // the children of a candidate: its two LagrangianChange, each applied,
  // solved and undone
  auto children = [ & ]( const BranchCandidate & bc ) {
   const auto & cd = cands[ bc.id ];
   auto changes = branchings( cd.var , cd.value );
-  std::array< double , 2 > bounds;
-  try {
-   bounds = { child_bound( changes[ 0 ] ) , child_bound( changes[ 1 ] ) };
-   }
-  catch( ... ) {
-   for( auto ch : changes )
-    delete ch;
-   throw;
-   }
-  for( auto ch : changes )
-   delete ch;
-  return( bounds );
+  std::array< std::unique_ptr< Change > , 2 > owned{
+   std::unique_ptr< Change >( changes[ 0 ] ) ,
+   std::unique_ptr< Change >( changes[ 1 ] )
+   };
+  for( const auto & ch : owned )
+   static_cast< LagrangianChange * >( ch.get() )->set_center( parent_center );
+  return( std::array< double , 2 >{ child_bound( owned[ 0 ].get() ) ,
+				    child_bound( owned[ 1 ].get() ) } );
   };
 
  auto evals = StrongBranching::evaluate( describe( cands ) , children ,
@@ -798,11 +983,14 @@ std::vector< Change * > LagrangianDualRelaxationSolver::branchings(
 				 "branchings: unknown intApplyStrategy" ) );
   }
 
- // the children start from the multipliers of this node [see apply()]
- const auto cntr = center();
+ // Children share the multipliers of their parent, also across best-first
+ // jumps to another branch.
+ const auto cntr = f_requested_center ? f_requested_center : center();
  for( auto ch : changes )
   static_cast< LagrangianChange * >( ch )->set_center( cntr );
- f_fresh_center = cntr.get();
+ // After strong branching the parent centre is queued, not loaded yet.
+ if( ! f_requested_center )
+  f_fresh_center = cntr;
 
  return( changes );
 
@@ -829,47 +1017,55 @@ std::shared_ptr< const LagrangianChange::Center >
 /*--------------------------------------------------------------------------*/
 
 bool LagrangianDualRelaxationSolver::restore_center(
-				     const LagrangianChange::Center & center )
+  const LagrangianChange::Center & cntr )
 {
- const auto par = InnerSolver->int_par_str2idx( "intRstAlg" );
- if( par == Inf< idx_type >() )
+ // Without a way of telling the inner Solver to read its Variable, merely
+ // writing them would leave its internal centre unchanged.
+ if( InnerSolver->int_par_str2idx( "intRstAlg" ) == Inf< idx_type >() )
   return( false );
 
  for( Index h = 0 ; h < v_LBF.size() ; ++h )
   if( auto lbf = v_LBF[ h ] ) {
-   const auto values = h < center.size() ? &center[ h ] : nullptr;
+   const auto values = h < cntr.size() ? &cntr[ h ] : nullptr;
    for( Index i = 0 ; i < lbf->get_num_active_var() ; ++i )
     if( auto y = static_cast< ColVariable * >( lbf->get_active_var( i ) ) )
      y->set_value( ( values && ( i < values->size() ) ) ? ( *values )[ i ]
 		                                            : 0 );
    }
 
- // the bundle is emptied and the algorithm restarts from the Variable, at
- // the next compute() only
- if( f_rst_alg < 0 ) {
-  f_rst_alg = InnerSolver->get_int_par( par );
-  InnerSolver->set_par( par , f_rst_alg | 2 | 4 );
-  }
+ f_restart_pending = true;
+ f_fresh_center.reset();
  return( true );
+ }
 
- }  // end( LagrangianDualRelaxationSolver::restore_center )
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualRelaxationSolver::prepare_center( void )
+{
+ if( f_requested_center ) {
+  if( f_requested_center != f_fresh_center )
+   restore_center( *f_requested_center );
+  f_requested_center.reset();
+  }
+ // The solve about to start may move the multipliers, including on failure.
+ f_fresh_center.reset();
+ }
 
 /*--------------------------------------------------------------------------*/
 
 double LagrangianDualRelaxationSolver::child_bound( Change * change )
 {
- auto undo = apply( change , true );
+ // the node is still the one that branches, once the child is undone
+ const auto node = f_node;
+ ScopeExit keep_node( [ this , node ] { f_node = node; } );
+ std::unique_ptr< Change > undo( apply( change , true ) );
+ ScopeExit restore_branch( [ & ] { apply( undo.get() , false ); } );
+ prepare_center();
+ RestartParameter restart( InnerSolver , f_restart_pending );
  const int res = LagrangianDualSolver::compute( false );
- f_fresh_center = nullptr;  // the multipliers are those of the child now
- double bound;
- if( res == kInfeasible )
-  bound = f_max ? - Inf< double >() : Inf< double >();
- else
-  bound = f_max ? LagrangianDualSolver::get_ub()
-                : LagrangianDualSolver::get_lb();
- apply( undo , false );
- delete undo;
- return( bound );
+ return( res == kInfeasible ? ( f_max ? -Inf< double >() : Inf< double >() )
+			     : ( f_max ? LagrangianDualSolver::get_ub()
+				       : LagrangianDualSolver::get_lb() ) );
 
  }  // end( LagrangianDualRelaxationSolver::child_bound )
 
@@ -883,20 +1079,25 @@ Change * LagrangianDualRelaxationSolver::apply( Change * change ,
   throw( std::invalid_argument( "LagrangianDualRelaxationSolver::apply: "
 				"the Change is not a LagrangianChange" ) );
 
+ ++f_own;
+ ScopeExit own( [ this ] { --f_own; } );
+
+ // the next compute() solves the node this Change leads to if it is a
+ // forward one, which has a centre, and an undo one leads to none whose
+ // bound is recorded [see intDeltaCutOff]
+ f_node = c->get_center() ? c : nullptr;
+
  // the next compute() solves the child of this branching, if any, as the
  // Changes of the path to a node are applied from the root down
  f_pending.reset();
  if( f_branch_estimate )
   f_pending = c->get_branching();
 
- // a child starts from the multipliers its father had, not from those of
- // whatever node was solved last, which may be anywhere in the tree and may
- // have been infeasible, its multipliers grown without bound: going down to
- // it, each LagrangianChange writes those of its own father, so that the
- // last one, the father of the node, is what is left. The first child
- // solved right after its father branched finds them there already
- if( c->get_center() && ( c->get_center() != f_fresh_center ) )
-  restore_center( *c->get_center() );
+ // Navigation only replaces a shared pointer. The last forward Change
+ // supplies the selected node's parent centre; undo Changes carry none.
+ // Loading it (and zeroing newer coordinates) waits until the next solve.
+ if( c->get_center() )
+  f_requested_center = c->shared_center();
 
  const auto type = c->get_type();
  if( ( type != AbstractChange::eChgLB ) &&
@@ -954,9 +1155,11 @@ Change * LagrangianDualRelaxationSolver::apply( Change * change ,
    g = new LinearFunction( LinearFunction::v_coeff_pair{
 					   { pv , rev ? -1.0 : 1.0 } } ,
 			   rev ? value : - value );
-   auto y = new ColVariable();
+   auto y = std::make_unique< ColVariable >();
    y->is_positive( true );
-   lbf->add_dual_pairs( LagBFunction::v_dual_pair{ { y , g } } );
+   f_bound_multipliers.push_back( std::move( y ) );
+   lbf->add_dual_pairs(
+     LagBFunction::v_dual_pair{ { f_bound_multipliers.back().get() , g } } );
    }
   return( undo( type , { old } ) );
   }
@@ -1018,6 +1221,101 @@ Change * LagrangianDualRelaxationSolver::apply( Change * change ,
 
 /*--------------------------------------------------------------------------*/
 /*--------------------------- PRIVATE METHODS ------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+std::shared_ptr< LagrangianChange::Costs >
+LagrangianDualRelaxationSolver::costs( void ) const
+{
+ auto c = std::make_shared< LagrangianChange::Costs >();
+ if( auto obj = dynamic_cast< RealObjective * >( f_Block->get_objective() ) )
+  c->constant = obj->get_constant_term();
+
+ // the Objective of the Block below f_Block, at any depth, each with the
+ // product of the weights from the sub-Block of f_Block down to its Block
+ std::function< bool( Block * , double ) > scan =
+  [ & ]( Block * b , double w ) -> bool {
+  for( auto nb : b->get_nested_Blocks() ) {
+   const double wb = w * nb->get_objective_weight();
+   if( auto obj = nb->get_objective() ) {
+    const auto fro = dynamic_cast< FRealObjective * >( obj );
+    const auto lf = fro ? dynamic_cast< LinearFunction * >(
+					     fro->get_function() ) : nullptr;
+    if( ! lf )
+     return( false );
+    for( const auto & el : lf->get_v_var() )
+     c->coef[ el.first ] += wb * el.second;
+    c->constant += wb * lf->get_constant_term();
+    }
+   if( ! scan( nb , wb ) )
+    return( false );
+   }
+  return( true );
+  };
+
+ if( ! scan( f_Block , 1 ) )
+  return( nullptr );
+ return( c );
+
+ }  // end( LagrangianDualRelaxationSolver::costs )
+
+/*--------------------------------------------------------------------------*/
+
+double LagrangianDualRelaxationSolver::delta(
+					  const LagrangianChange::Costs & from ,
+					  const LagrangianChange::Costs & to )
+ const
+{
+ double d = to.constant - from.constant;
+
+ // the term of a variable whose cost changes by dc: dc x at the end of the
+ // box where it is the smallest (the largest for a maximization problem)
+ const auto term = [ & ]( const ColVariable * x , double dc ) {
+  if( dc == 0 )
+   return;
+  const bool low = ( dc > 0 ) != f_max;
+  const double v = x->is_fixed() ? x->get_value()
+                                 : ( low ? x->get_lb() : x->get_ub() );
+  d += dc * v;
+  };
+
+ for( const auto & [ x , c ] : to.coef ) {
+  const auto it = from.coef.find( x );
+  term( x , c - ( it == from.coef.end() ? 0 : it->second ) );
+  }
+ for( const auto & [ x , c ] : from.coef )
+  if( to.coef.find( x ) == to.coef.end() )
+   term( x , - c );
+
+ if( std::isnan( d ) )  // an unbounded box in both directions
+  return( f_max ? Inf< double >() : -Inf< double >() );
+ return( d );
+
+ }  // end( LagrangianDualRelaxationSolver::delta )
+
+/*--------------------------------------------------------------------------*/
+
+bool LagrangianDualRelaxationSolver::fence_by_delta( void )
+{
+ // a node whose last solve is recorded, under the same feasible region
+ if( ( ! f_node ) || ( ! f_costs ) )
+  return( false );
+ const auto & rec = f_node->get_record();
+ if( ( ! rec ) || ( rec->solver != this ) || ( ! rec->costs ) ||
+     ( rec->epoch != f_region_epoch.load() ) )
+  return( false );
+
+ const double cutoff = f_max ? f_lw_cutoff : f_up_cutoff;
+ if( ! std::isfinite( cutoff ) )
+  return( false );
+ const double bound = rec->bound + delta( *rec->costs , *f_costs );
+ if( std::isnan( bound ) || ( f_max ? bound > cutoff : bound < cutoff ) )
+  return( false );
+
+ f_delta_bound = bound;
+ return( true );
+
+ }  // end( LagrangianDualRelaxationSolver::fence_by_delta )
+
 /*--------------------------------------------------------------------------*/
 
 LagBFunction * LagrangianDualRelaxationSolver::LagBF_of( Variable * var )

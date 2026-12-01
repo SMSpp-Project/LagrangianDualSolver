@@ -12,15 +12,15 @@
  *   A. Daniilidis, C. Lemarechal "On a primal-proximal heuristic in
  *   discrete optimization" Mathematical Programming 104, 105-128, 2005
  *
- * \author Luca Mencarelli \n
- *         Dipartimento di Informatica \n
- *         Universita' di Pisa \n
- *
  * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \copyright &copy; by Luca Mencarelli, Antonio Frangioni
+ * \author Luca Mencarelli \n
+ *         Dipartimento di Informatica \n
+ *         Universita' di Pisa \n
+ *
+ * \copyright &copy; by Antonio Frangioni, Luca Mencarelli
  */
 /*--------------------------------------------------------------------------*/
 /*----------------------------- DEFINITIONS --------------------------------*/
@@ -39,6 +39,8 @@
 #include "ColVariable.h"
 
 #include "Solution.h"
+
+#include <chrono>
 
 #include <queue>
 
@@ -145,6 +147,15 @@ class PrimalProximalHeur : public LagrangianDualSolver
    * no larger, since it fixes the binaries and optimizes the rest, so this
    * trades some quality of the bound for time. Off by default. */
 
+  intWarmStartOnce ,
+  ///< run the warm start at the first call to compute() only
+  /**< If nonzero, the warm start of strWarmStartBSC is run once, in
+   * set_Block(), before the Lagrangian Dual is formed, which then starts
+   * from its duals; the calls to compute() start from the multipliers the
+   * previous one left, which is what a branch-and-bound wants, whose nodes
+   * after the root are solved from the multipliers of their father. If
+   * zero (the default), it is run at each call to compute(). */
+
   intLastPPHPar   ///< first allowed new int parameter for derived classes
                   /**< Convenience value for easily allow derived classes
                    * to extend the set of int algorithmic parameters. */
@@ -188,12 +199,14 @@ class PrimalProximalHeur : public LagrangianDualSolver
   ///< filename of the BlockSolverConfig of the primal recovery
   /**< The BlockSolverConfig of the Solver that solves the restricted
    * problem the primal recovery is, i.e., the one that turns a fractional
-   * point into a feasible solution of the original problem. With the empty
-   * string there is no primal recovery, and the only solutions recorded
-   * are those the iterations happen to hit. A relative name is looked for
-   * after the filename prefix of the Configuration, then among the data
-   * the module installs (share/LagrangianDualSolver, where the default
-   * RecoveryCfg.txt is), then in the source tree of the module. */
+   * point into a feasible solution of the original problem; a Solver that
+   * returns kLowPrecision with a solution, as a heuristic does, has
+   * recovered one. With the empty string there is no primal recovery, and
+   * the only solutions recorded are those the iterations happen to hit. A
+   * relative name is looked for after the filename prefix of the
+   * Configuration, then among the data the module installs
+   * (share/LagrangianDualSolver, where the default RecoveryCfg.txt is),
+   * then in the source tree of the module. */
 
   strLastPPHPar   ///< first allowed new str parameter for derived classes
                   /**< Convenience value for easily allow derived classes
@@ -217,6 +230,7 @@ class PrimalProximalHeur : public LagrangianDualSolver
   RecMIPStart  = get_dflt_int_par( intRecoveryMIPStart );
   PenConstrBins = get_dflt_int_par( intPenConstrBins );
   NoRecIfFeas = get_dflt_int_par( intNoRecoveryIfFeasible );
+  WarmOnce  = get_dflt_int_par( intWarmStartOnce );
   MaxThread = Solver::get_dflt_int_par( intMaxThread );
   R         = get_dflt_dbl_par( dbl_penaltyFactor );
   RelAcc    = Solver::get_dflt_dbl_par( dblRelAcc );
@@ -277,6 +291,10 @@ class PrimalProximalHeur : public LagrangianDualSolver
   * - intUseWarmStartPSol [0]: whether the primal solution of the warm
   *                 start is the proximal center of the first iteration.
   *
+  * - intWarmStartOnce [0]: whether the warm start of strWarmStartBSC is run
+  *                 once, in set_Block(), as the root of a branch-and-bound
+  *                 wants, rather than at each call to compute().
+  *
   * - intRecoveryMIPStart [0]: whether the restricted problems of the primal
   *                 recovery are given the best solution found so far as a MIP
   *                 start (to the MILPSolver that take one).
@@ -336,7 +354,18 @@ class PrimalProximalHeur : public LagrangianDualSolver
   * double parameters are:
   *
   * - dbl_penaltyFactor [0]: factor for the quadratic proximal term added
-  *                          to the inner objective to force integrality. */
+  *                          to the inner objective to force integrality.
+  *
+  * - dblMaxTime [Inf]: the time the heuristic is given as a whole. Every
+  *                     Solver it runs is given the minimum between its own
+  *                     dblMaxTime and the time left, and is not run when
+  *                     none is left. The iterations (and the recovery
+  *                     inside them) leave the final recovery a reserve,
+  *                     the dblMaxTime of the Solver of strRecoveryBSC,
+  *                     but no more than half of dblMaxTime (half of it if
+  *                     that one has no time limit), so that the final
+  *                     recovery runs within the budget; there is no
+  *                     reserve when there is no final recovery. */
 
  void set_par( idx_type par , double value ) override;
 
@@ -630,6 +659,7 @@ class PrimalProximalHeur : public LagrangianDualSolver
    case( intRecoveryMIPStart ):  return( 0 );
    case( intPenConstrBins ):     return( 0 );
    case( intNoRecoveryIfFeasible ): return( 0 );
+   case( intWarmStartOnce ):     return( 0 );
    case( intLogVerb ):          return( 0 );
    }
   return( LagrangianDualSolver::get_dflt_int_par( par ) );
@@ -664,12 +694,13 @@ class PrimalProximalHeur : public LagrangianDualSolver
    case( intMaxSol ):   return( f_MaxSol );
    case( intLogVerb ):  return( logVerb +
                                 ( LagrangianDualSolver::get_int_par( par )
-                                  << 4 ) );
+                                  << 2 ) );
    case( intMaxIter ):  return( maxIter );
    case( intUseWarmStartPSol ): return( UseWSPSol );
    case( intRecoveryMIPStart ):  return( RecMIPStart ? 1 : 0 );
    case( intPenConstrBins ):     return( PenConstrBins ? 1 : 0 );
    case( intNoRecoveryIfFeasible ): return( NoRecIfFeas ? 1 : 0 );
+   case( intWarmStartOnce ):     return( WarmOnce ? 1 : 0 );
    case( intMaxThread ):        return( MaxThread );
    }
   return( LagrangianDualSolver::get_int_par( par ) );
@@ -698,6 +729,8 @@ class PrimalProximalHeur : public LagrangianDualSolver
    return( intPenConstrBins );
   if( name == "intNoRecoveryIfFeasible" )
    return( intNoRecoveryIfFeasible );
+  if( name == "intWarmStartOnce" )
+   return( intWarmStartOnce );
   return( LagrangianDualSolver::int_par_str2idx( name ) );
   }
 
@@ -718,6 +751,7 @@ class PrimalProximalHeur : public LagrangianDualSolver
   static const std::string _rms = "intRecoveryMIPStart";
   static const std::string _pcb = "intPenConstrBins";
   static const std::string _nrf = "intNoRecoveryIfFeasible";
+  static const std::string _wso = "intWarmStartOnce";
   if( idx == intUseWarmStartPSol )
    return( _ws );
   if( idx == intRecoveryMIPStart )
@@ -726,6 +760,8 @@ class PrimalProximalHeur : public LagrangianDualSolver
    return( _pcb );
   if( idx == intNoRecoveryIfFeasible )
    return( _nrf );
+  if( idx == intWarmStartOnce )
+   return( _wso );
   return( LagrangianDualSolver::int_par_idx2str( idx ) );
   }
 
@@ -793,6 +829,13 @@ class PrimalProximalHeur : public LagrangianDualSolver
 /*--------------------------------------------------------------------------*/
 /*--------------------------- PROTECTED METHODS ----------------------------*/
 /*--------------------------------------------------------------------------*/
+ /// solve one dual iteration; derived classes may prepare the inner Solver
+ /// and scope temporary parameters to this call, including on exceptions
+ virtual int compute_inner_solver( bool changedvars ) {
+  return( InnerSolver->compute( changedvars ) );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// true if the Solution a is worse than b in the optimization sense
  /** The comparator of the heap v_best_sol, whose top is therefore the best
   * Solution: the one with the largest value if f_max, the smallest
@@ -834,6 +877,9 @@ class PrimalProximalHeur : public LagrangianDualSolver
  bool RecMIPStart = false;  ///< give the primal recovery a MIP start
  bool PenConstrBins = false;  ///< penalize the binaries only in Constraint
  bool NoRecIfFeas = false;    ///< skip the recovery if the point is feasible
+ bool WarmOnce = false;       ///< the warm start at the first compute() only
+ bool f_Warmed = false;       ///< the warm start ran since set_Block()
+ bool f_WarmAtSet = false;    ///< set_Block() did it, compute() not yet run
  bool f_NoHeur = false;  ///< only the Lagrangian Dual of the original one
  bool f_PenConstr = false;    ///< some binary only in Constraint is penalized
  bool f_Seeded = false;  ///< add_solution() seeded the pool since compute()
@@ -845,6 +891,12 @@ class PrimalProximalHeur : public LagrangianDualSolver
  double RelAcc;   ///< accuracy required of the solution found (dblRelAcc)
 
  double MaxTime;  ///< time limit of the whole heuristic (dblMaxTime)
+
+ std::chrono::steady_clock::time_point f_start;
+ ///< when the current compute() started, which MaxTime is counted from
+
+ double f_reserve = 0;
+ ///< the time of MaxTime kept for the final recovery [see dblMaxTime]
 
  std::string WarmStartBSC;  ///< BlockSolverConfig of the warm start
 
@@ -988,6 +1040,24 @@ class PrimalProximalHeur : public LagrangianDualSolver
   * already attached to f_Block); the caller owns it and must delete it. */
 
  CDASolver * new_aux_solver( const std::string & cfgname );
+
+ /// the time left to the current compute() of dblMaxTime
+ /** What is left of MaxTime since f_start, Inf< double >() if there is no
+  * time limit; it may be negative. The reserve f_reserve left to the
+  * final recovery is not counted as left. */
+
+ double time_left( void ) const;
+
+ /// gives a Solver the time left to the heuristic, if any is
+ /** Sets the dblMaxTime of \p slvr to the minimum between its own and
+  * time_left(); returns false, having changed nothing, if no time is left,
+  * in which case the Solver is not to be compute()-d. */
+
+ bool give_time_left( Solver * slvr ) const;
+
+ /// the time kept for the final recovery out of MaxTime [see dblMaxTime]
+
+ double recovery_reserve( void );
 
  /// recovers a feasible solution by the consensus of the copies of a decision
  /** The relaxed Constraint of the form x_a - x_b = 0 tie copies of one

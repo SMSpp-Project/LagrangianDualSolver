@@ -35,6 +35,9 @@
 
 #include <array>
 
+#include <atomic>
+#include <cmath>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -98,7 +101,7 @@ class LagrangianChange : public AbstractChange {
  ~LagrangianChange() override = default;
 
 /*--------------------------------------------------------------------------*/
- /// the multipliers of the node that branched, which a child may start from
+ /// the multipliers of the node that branched, used to start its children
  /** The values of the active Variable of each LagBFunction, in the order of
   * the LagBFunction and in that of their active Variable: by position
   * rather than by the Variable, so that a LagrangianChange can be applied
@@ -116,12 +119,17 @@ class LagrangianChange : public AbstractChange {
  /// the multipliers of the node that branched, nullptr if none
  /** Returns the Lagrangian multipliers, each with its value, that the node
   * producing this LagrangianChange had when it branched, i.e., the stability
-  * centre its Lagrangian Dual ended at, which the child starts from [see
-  * LagrangianDualRelaxationSolver::apply()]. The LagrangianChange that undo
-  * another one carry none. */
+  * centre its Lagrangian Dual ended at. apply() queues this snapshot; the
+  * next inner compute() restores it if the inner Solver supports intRstAlg.
+  * Changes that undo another one carry none. */
 
  [[nodiscard]] const Center * get_center( void ) const {
   return( f_center.get() );
+  }
+
+ /// shared ownership lets a queued centre outlive the Change carrying it
+ [[nodiscard]] const std::shared_ptr< const Center > & shared_center() const {
+  return( f_center );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -146,6 +154,47 @@ class LagrangianChange : public AbstractChange {
   const { return( f_branching ); }
 
 /*--------------------------------------------------------------------------*/
+ /// the Objective of a Block as a linear function of its ColVariable
+ /** The coefficient of each ColVariable in the Objective of the Block below
+  * the one being solved, at any depth, times the product of the weights of
+  * their Objective [see Block::set_objective_weight()], and the constant
+  * term, that of the Objective of the Block being solved included [see
+  * LagrangianDualRelaxationSolver::intDeltaCutOff]. */
+
+ struct Costs {
+  std::unordered_map< const ColVariable * , double > coef;  ///< by Variable
+  double constant = 0;                                      ///< the constant
+
+  bool operator==( const Costs & other ) const {
+   return( ( constant == other.constant ) && ( coef == other.coef ) );
+   }
+  };
+
+ /// what the last solve of the node produced by the LagrangianChange gave
+ /// [see LagrangianDualRelaxationSolver::intDeltaCutOff]; as all the
+ /// RelaxationSolver of a Branch-and-Bound apply the same Change, only the
+ /// Solver that made it reads it
+
+ struct Record {
+  const void * solver;                   ///< the Solver that made it
+  double bound;                          ///< the bound of the node
+  std::shared_ptr< const Costs > costs;  ///< the Objective it had
+  std::size_t epoch;                     ///< the changes of the region then
+  };
+
+ /// set what the last solve of the node gave [see get_record()]
+
+ void set_record( Record r ) { f_record = std::move( r ); }
+
+ /// what the last solve of the node produced by this LagrangianChange gave,
+ /// if it was recorded; the LagrangianChange that undo another one carry
+ /// none
+
+ [[nodiscard]] const std::optional< Record > & get_record( void ) const {
+  return( f_record );
+  }
+
+/*--------------------------------------------------------------------------*/
 /*------------- METHODS FOR ADDING / REMOVING / CHANGING DATA --------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -168,6 +217,7 @@ class LagrangianChange : public AbstractChange {
 
  std::shared_ptr< const Center > f_center;  ///< see get_center()
  std::optional< Branching > f_branching;   ///< see get_branching()
+ std::optional< Record > f_record;         ///< see get_record()
 
  SMSpp_insert_in_factory_h;  // insert LagrangianChange in the factory
 
@@ -189,8 +239,8 @@ class LagrangianChange : public AbstractChange {
  * that branch on it, which apply() applies [see intApplyStrategy]. The
  * Lagrangian Dual has to be solved accurately enough (see dblNZEps and
  * intWZNorm of the inner Solver) that an integral Lagrangian solution
- * satisfies the relaxed constraints, and hence solves the node: branch()
- * finding none fractional throws.
+ * satisfies the relaxed constraints, and hence solves the node: compute()
+ * then says so, and branch() returns no Change [see compute()].
  *
  *
  * The LagrangianChange identify the variable by its AbstractPath relative
@@ -209,6 +259,13 @@ class LagrangianChange : public AbstractChange {
  *   fixing makes infeasible are kept in the GlobalInformation [see
  *   set_global_information()], and given back to the LagBFunction when the
  *   variable is unfixed.
+ *
+ * Each child starts from its parent's Lagrangian multipliers when the inner
+ * Solver supports intRstAlg. apply() queues the shared snapshot; it is
+ * restored just before the next inner solve, with multipliers added since
+ * the snapshot set to zero. The restart lasts for that solve only, also on
+ * cutoff or exception. Strong branching uses the same parent snapshot for
+ * both children and queues it again after the trials.
  *
  * As a BranchEstimator [see BranchingRule.h], it may also give the
  * estimates of the best value under the two children of each branch()
@@ -296,7 +353,37 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
   *   and then at one every intHeurFreq of them, 0 meaning at the first
   *   only; at the others only the Lagrangian Dual of the original
   *   objective is solved, which gives the bound and the convexified
-  *   solution the branching needs, and no solution is recorded. */
+  *   solution the branching needs, and no solution is recorded;
+  *
+  * - intDeltaCutOff [0]: with 1, compute() first tries to fence the node
+  *   without solving it, as reduced-cost fixing does with a variable. The
+  *   bound \f$ z \f$ that the last solve of the node gave is recorded in
+  *   the LagrangianChange leading to it [see LagrangianChange::get_record()],
+  *   together with the Objective [see LagrangianChange::Costs]. If since then
+  *   only the Objective has changed, as in a Branch-and-Bound within a
+  *   Lagrangian relaxation, where the costs of the sub-problem change
+  *   between two calls, the costs going from \f$ c \f$ to \f$ c + \Delta c
+  *   \f$ and the constant term by \f$ \Delta c^0 \f$, then for a
+  *   minimization problem \f$ z + \delta \f$ with
+  *   \f[
+  *    \delta = \Delta c^0 + \sum_j \min \{ \Delta c_j l_j \,,\,
+  *              \Delta c_j u_j \}
+  *   \f]
+  *   is a valid bound of the node, \f$ [ l_j , u_j ] \f$ being the box that
+  *   the type of \f$ x_j \f$ gives (its value, if it is fixed) [see
+  *   ColVariable::get_lb()]: the minimum of \f$ \Delta c x \f$ on the node
+  *   is at least that on the box, and so is the change of the Lagrangian
+  *   function at the multipliers that gave \f$ z \f$ (\f$ \max \f$ in
+  *   place of \f$ \min \f$ for a maximization problem). When \f$ z +
+  *   \delta \geq \f$ dblUpCutOff (\f$ \leq \f$ dblLwCutOff for a
+  *   maximization problem), compute() returns kCutOff at once, with \f$ z +
+  *   \delta \f$ as the bound and no solution [see get_lb()]. This needs the
+  *   Objective of each Block below the one being solved to be a
+  *   FRealObjective with a LinearFunction, and no Modification that may
+  *   change the feasible region [see Modification::may_shrink_region() and
+  *   Modification::may_grow_region()] to have reached the Solver since the
+  *   solve, save those issued by its own compute(), apply() and branch();
+  *   otherwise, and with 0, the node is solved. */
 
  enum int_par_type_LDRS {
   intApplyStrategy = intLastPPHPar ,  ///< where the branching is applied
@@ -304,6 +391,7 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
   intStrongCands ,                    ///< candidates of strong branching
   intBranchEstimate ,                 ///< the estimates of the children
   intHeurFreq ,                       ///< how often the heuristic runs
+  intDeltaCutOff ,                    ///< fencing by the change of the costs
   intLastLDRSPar      ///< first allowed new int parameter for derived classes
   };
 
@@ -388,15 +476,24 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
 
  /// destructor
 
- ~LagrangianDualRelaxationSolver() override = default;
+ ~LagrangianDualRelaxationSolver() override { set_Block( nullptr ); }
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------- OTHER INITIALIZATIONS -------------------------*/
 /*--------------------------------------------------------------------------*/
 
+ /// release node-specific state when rebuilding the Lagrangian Dual
+
+ void set_Block( Block * block ) override;
+
  using PrimalProximalHeur::set_par;  // keep the other set_par() visible
 
  void set_par( idx_type par , int value ) override;
+
+ /// besides setting it, keeps dblUpCutOff and dblLwCutOff [see
+ /// intDeltaCutOff]
+
+ void set_par( idx_type par , double value ) override;
 
  void set_par( idx_type par , std::string && value ) override;
 
@@ -457,14 +554,27 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
  void set_global_information( GlobalInformation * gi ) override;
 
 /*--------------------------------------------------------------------------*/
+ /// receive a Modification, noting whether it may change the region
+ /** With intDeltaCutOff, a Modification that may change the feasible region
+  * [see Modification::may_shrink_region() and
+  * Modification::may_grow_region()], or a GroupModification with one such,
+  * makes the bounds recorded so far unusable, unless it comes from the
+  * compute(), apply() or branch() of this Solver; then it is handled as
+  * PrimalProximalHeur does. */
+
+ void add_Modification( sp_Mod & mod ) override;
+
+/*--------------------------------------------------------------------------*/
 /*--------------------- METHODS FOR SOLVING THE MODEL ----------------------*/
 /*--------------------------------------------------------------------------*/
 
  /// solve the Lagrangian Dual of the node, with the primal recovery
  /** As PrimalProximalHeur::compute(), but a status between kOK and kError
   * (or kLowPrecision) is kOK when the Lagrangian solution is there, as
-  * branch() only needs that; when it is not there, the status is that of
-  * the Lagrangian Dual, or kError if that is kOK. kCutOff, i.e., the
+  * branch() only needs that; when it is not there, the status is
+  * kLowPrecision if that of the Lagrangian Dual is between kOK and kError
+  * (stopped by a budget, say), kError if it is kOK, and that of the
+  * Lagrangian Dual otherwise. kCutOff, i.e., the
   * Lagrangian Dual beyond the cutoff [see dblUpCutOff], is returned as it
   * is, the node being then fenced. A Lagrangian solution where no variable
   * branched upon [see vstrBranchGroups] is fractional leaves nothing to
@@ -473,8 +583,11 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
   * PrimalProximalHeur::gap_closed()], which it is when the Lagrangian
   * solution is integral and feasible, the node is solved, the status is kOK
   * and branch() returns no Change; otherwise the node can be neither
-  * branched nor fenced, and the status is that of the Lagrangian Dual, or
-  * kLowPrecision if that is kOK. */
+  * branched nor fenced, and the status is kLowPrecision, or that of the
+  * Lagrangian Dual if it is kError or beyond. A node that cannot be branched
+  * never gets a status between kOK and kError, which a caller may take as a
+  * partial result that it can branch. With intDeltaCutOff, a node may be
+  * fenced with no solve at all, the status being kCutOff. */
 
  int compute( bool changedvars = true ) override;
 
@@ -491,9 +604,13 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
   * the best between the bound of the Lagrangian Dual on that side [see
   * PrimalProximalHeur::relaxation_other_bound()], which may be infinite,
   * and the value of the best feasible solution of the heuristic, which
-  * bounds the relaxation too. */
+  * bounds the relaxation too. After a node fenced with no solve [see
+  * intDeltaCutOff], the bound on the side of the relaxation is the one that
+  * fenced it, and the other one is infinite. */
 
  OFValue get_lb( void ) override {
+  if( delta_fenced() )
+   return( f_max ? -Inf< OFValue >() : f_delta_bound );
   if( ! f_max )
    return( PrimalProximalHeur::get_lb() );
   return( std::max( PrimalProximalHeur::get_lb() ,
@@ -501,6 +618,8 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
   }
 
  OFValue get_ub( void ) override {
+  if( delta_fenced() )
+   return( f_max ? f_delta_bound : Inf< OFValue >() );
   if( f_max )
    return( PrimalProximalHeur::get_ub() );
   return( std::min( PrimalProximalHeur::get_ub() ,
@@ -508,19 +627,26 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
   }
 
  OFValue get_true_lb( void ) override {
+  if( delta_fenced() )
+   return( f_max ? -Inf< OFValue >() : f_delta_bound );
   return( PrimalProximalHeur::get_lb() );
   }
 
  OFValue get_true_ub( void ) override {
+  if( delta_fenced() )
+   return( f_max ? f_delta_bound : Inf< OFValue >() );
   return( PrimalProximalHeur::get_ub() );
   }
 
+ /// whether there is a true solution, never after a node fenced with no
+ /// solve [see intDeltaCutOff]
+
  bool has_true_var_solution( void ) override {
-  return( PrimalProximalHeur::has_var_solution() );
+  return( ( ! delta_fenced() ) && PrimalProximalHeur::has_var_solution() );
   }
 
  bool new_true_var_solution( void ) override {
-  return( PrimalProximalHeur::new_var_solution() );
+  return( ( ! delta_fenced() ) && PrimalProximalHeur::new_var_solution() );
   }
 
  /// the true solution: the primal solution of PrimalProximalHeur
@@ -647,6 +773,10 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
 
  virtual Index choose( std::vector< Cand > & cands );
 
+ /// load the queued parent centre and restart only this inner solve
+ int compute_inner_solver( bool changedvars ) override;
+
+
 /*--------------------------------------------------------------------------*/
 /*-------------------------- PROTECTED FIELDS ------------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -715,15 +845,40 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
  std::shared_ptr< const LagrangianChange::Center > center( void ) const;
 
 /*--------------------------------------------------------------------------*/
- /// put back the multipliers of center, those added since then at 0
- /** Writes in the Lagrangian multipliers the values in center, position by
-  * position [see LagrangianChange::Center], and 0 in those that are not
-  * there, i.e., the multipliers of the dual pairs added since center was
-  * taken. The inner Solver is asked, once, to restart
-  * from them at its next compute(), emptying its bundle [see intRstAlg of
-  * BundleSolver]; returns false, doing nothing, if it cannot be asked. */
+ /// restore the parent multipliers and request one restart of the inner Solver
+ /** Writes the values position by position [see LagrangianChange::Center],
+  * setting coordinates added since the snapshot to zero. Returns false,
+  * leaving the multipliers unchanged, if the inner Solver has no intRstAlg. */
+ bool restore_center( const LagrangianChange::Center & cntr );
 
- bool restore_center( const LagrangianChange::Center & center );
+ /// load the last requested snapshot just before an inner solve, then
+ /// invalidate the shortcut that says its centre has not moved yet
+ void prepare_center( void );
+
+/*--------------------------------------------------------------------------*/
+ /// whether the last compute() has fenced the node with no solve [see
+ /// intDeltaCutOff]
+
+ [[nodiscard]] bool delta_fenced( void ) const {
+  return( ! std::isnan( f_delta_bound ) );
+  }
+
+ /// the Objective of f_Block as a linear function, nullptr if it is not
+ /// one [see intDeltaCutOff]
+
+ std::shared_ptr< LagrangianChange::Costs > costs( void ) const;
+
+ /// the change \f$ \delta \f$ of the bound of a node when the Objective
+ /// goes from \p from to \p to [see intDeltaCutOff], -INF (+INF for a
+ /// maximization problem) if it is not bounded on the box
+
+ double delta( const LagrangianChange::Costs & from ,
+	       const LagrangianChange::Costs & to ) const;
+
+ /// whether the node can be fenced with no solve, setting f_delta_bound
+ /// if so [see intDeltaCutOff]
+
+ bool fence_by_delta( void );
 
 /*--------------------------------------------------------------------------*/
 /*--------------------------- PRIVATE FIELDS -------------------------------*/
@@ -734,6 +889,7 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
  std::vector< std::string > f_branch_groups; ///< vstrBranchGroups
  int f_branch_estimate = 0;                ///< intBranchEstimate
  int f_heur_freq = 1;                      ///< intHeurFreq
+ int f_delta_cutoff = 0;                   ///< intDeltaCutOff
  Index f_ncompute = 0;                     ///< the calls to compute()
  std::string f_estimate_model;             ///< strEstimateModel
 
@@ -759,14 +915,44 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
  /// upon [see compute()], so that branch() returns no Change
  bool f_solved = false;
 
- /// the multipliers taken by the last branch(), if no node has been solved
- /// since then, so that they are still those of the inner Solver [see
- /// apply()]; nullptr otherwise
- mutable const LagrangianChange::Center * f_fresh_center = nullptr;
+ /// the LagrangianChange applied last, if it leads to a node (it has a
+ /// centre), whose record the next compute() reads and writes, and then
+ /// forgets [see intDeltaCutOff]
+ LagrangianChange * f_node = nullptr;
 
- /// the intRstAlg of the inner Solver to put back after the compute() that
- /// restore_center() asked a restart for, -1 if none
- int f_rst_alg = -1;
+ /// the Objective at the last compute(), shared by the records made under
+ /// it [see intDeltaCutOff]
+ std::shared_ptr< const LagrangianChange::Costs > f_costs;
+
+ /// the Modification received so far that may change the region, but those
+ /// issued by this Solver [see add_Modification()]
+ std::atomic< std::size_t > f_region_epoch = 0;
+
+ /// how many of compute(), apply() and branch() are running, whose
+ /// Modification are not counted in f_region_epoch
+ std::atomic< int > f_own = 0;
+
+ /// the bound of the node that the last compute() has fenced with no solve,
+ /// NaN if it has not [see intDeltaCutOff]
+ double f_delta_bound = std::numeric_limits< double >::quiet_NaN();
+
+ /// the cutoffs, dblUpCutOff and dblLwCutOff [see intDeltaCutOff]
+ double f_up_cutoff = Inf< double >();
+ double f_lw_cutoff = -Inf< double >();
+
+ /// last snapshot requested while navigating; no multiplier is written
+ /// until an inner compute() actually starts
+ std::shared_ptr< const LagrangianChange::Center > f_requested_center;
+
+ /// a reset is consumed by the next inner compute(), not the whole PPH
+ bool f_restart_pending = false;
+
+ /// snapshot still matching the current inner centre (before any solve)
+ mutable std::shared_ptr< const LagrangianChange::Center > f_fresh_center;
+
+ /// owns the additional multipliers until the dual has been dismantled;
+ /// LagBFunction owns the LinearFunction of a pair, but not its Variable
+ std::vector< std::unique_ptr< ColVariable > > f_bound_multipliers;
 
  /// for each variable, the dual pairs of its upper (first) and lower
  /// (second) bound added by apply() with eMaster, nullptr if none

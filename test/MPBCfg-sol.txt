@@ -2,8 +2,9 @@
 # - - - - - - - - - - - - - - - MPBCfg-sol.txt  - - - - - - - - - - - - - - -
 #
 # The BlockSolverConfig of the master problem of the BundleSolver of
-# test_partial_solution.cpp [see strMPBSolverCfg in LDCfg-sol.txt]: a
-# GRBMILPSolver, which solves its quadratic program.
+# test_partial_solution.cpp and of test_delta_cutoff.cpp [see
+# strMPBSolverCfg in LDCfg-sol.txt]: a GRBMILPSolver, which solves its
+# quadratic program.
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
