@@ -132,6 +132,7 @@ void PrimalProximalHeur::set_Block( Block * block )
  // base set_Block() starts the multipliers from the duals just computed,
  // and the inner Solver from the multipliers; compute() then has none
  f_Warmed = f_WarmAtSet = false;
+ f_PenRecDone = false;
  if( block && WarmOnce && ( ! WarmStartBSC.empty() ) ) {
   auto warmstart = new_aux_solver( WarmStartBSC );
   warmstart->set_Block( block );
@@ -356,6 +357,9 @@ void PrimalProximalHeur::set_par( idx_type par , int value )
   case( intPenConstrBins ):     PenConstrBins = ( value != 0 ); break;
   case( intNoRecoveryIfFeasible ): NoRecIfFeas = ( value != 0 ); break;
   case( intWarmStartOnce ):     WarmOnce = ( value != 0 ); break;
+  case( intRecoveryStart ):     RecStart = ( value != 0 ); break;
+  case( intRecoveryPrices ):    RecPrices = ( value != 0 ); break;
+  case( intPenaltyRecoveryOnce ): PenRecOnce = ( value != 0 ); break;
   case( intMaxThread ):  MaxThread = value; break;
   case( intLogVerb ):
    logVerb = value & 3;
@@ -524,6 +528,29 @@ static std::string give_mip_start( MILPSolver * milp , Block * block ,
   }
 
  return( std::string() );
+ }
+
+/*--------------------------------------------------------------------------*/
+// writes the Solution sol in the Variable of the Block: a Variable that is
+// fixed cannot take another value [see ColVariable::set_value()], so those
+// are freed for the time of the writing and then fixed again at the value
+// they had
+
+static void write_where_free( Block * block , Solution * sol )
+{
+ std::vector< std::pair< ColVariable * , double > > fixed;
+ for( auto var : static_col_variables( block ) )
+  if( var->is_fixed() ) {
+   fixed.emplace_back( var , var->get_value() );
+   var->is_fixed( false , eNoMod );
+   }
+
+ sol->write( block );
+
+ for( auto & [ var , val ] : fixed ) {
+  var->set_value( val );
+  var->is_fixed( true , eNoMod );
+  }
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1055,8 +1082,11 @@ int PrimalProximalHeur::compute( bool changedvars )
    *f_log << "  IS_INFEASIBLE_SOL" << std::endl;
 
   // after the Lagrangian Dual of the original objective, the restricted
-  // problem over the binaries of smallest penalty [see strPenaltyRecoveryBSC]
-  if( ( ! penalized ) && ( ! f_NoHeur ) ) {
+  // problem over the binaries of smallest penalty [see strPenaltyRecoveryBSC],
+  // with intPenaltyRecoveryOnce only the first time since set_Block()
+  if( ( ! penalized ) && ( ! f_NoHeur ) &&
+      ( ! ( PenRecOnce && f_PenRecDone ) ) ) {
+   f_PenRecDone = true;
    double rec_cost;
    if( penalty_recovery( rec_cost ) && is_recovered_feasible( rec_cost ) )
     record_feasible( rec_cost );
@@ -1556,6 +1586,11 @@ bool PrimalProximalHeur::recover_primal( double & cost )
  if( RecoveryBSC.empty() )
   return( false );
 
+ // the current multipliers as the duals of the relaxed Constraint, for a
+ // recovery Solver that prices by them [see intRecoveryPrices]
+ if( RecPrices )
+  write_relaxed_duals();
+
  // fix the proximal binaries at their rounded values; eNoMod keeps the
  // fixing invisible to the Solver attached to f_Block, and it is undone
  // below before anyone else can compute(); a binary that is fixed already
@@ -1574,12 +1609,16 @@ bool PrimalProximalHeur::recover_primal( double & cost )
 
  // solve the restricted problem with the recovery Solver, which sees the
  // fixed binaries as bounds and enforces the coupling constraints
- auto solve_restricted = [ & ]( const char * stage ) -> bool {
+ // with intRecoveryStart the stages start from the best solution found so
+ // far: "free", which fixes nothing, whatever the Solver is, the others if
+ // it is not a :MILPSolver
+ auto solve_restricted = [ & ]( const char * stage , int start ) -> bool {
   return( PrimalProximalHeur::solve_restricted( RecoveryBSC , stage ,
-                                                cost , RecBCfg ) );
+                                                cost , RecBCfg ,
+                                                RecStart ? start : 0 ) );
   };
 
- bool ok = solve_restricted( "full" );
+ bool ok = solve_restricted( "full" , 1 );
 
  if( ! ok ) {
   // the fully-fixed point admits no feasible completion: relax the
@@ -1596,7 +1635,7 @@ bool PrimalProximalHeur::recover_primal( double & cost )
     if( ( ! was_fixed[ k++ ] ) && ( dv.second->get_value() < 0.5 ) )
      dv.second->is_fixed( false , eNoMod );
 
-  ok = solve_restricted( "ones" );
+  ok = solve_restricted( "ones" , 1 );
   }
 
  // un-fix the proximal binaries that were not fixed before
@@ -1612,7 +1651,7 @@ bool PrimalProximalHeur::recover_primal( double & cost )
   // last resort: nothing fixed, i.e. the original problem within the
   // recovery Solver's own budget; whatever incumbent it finds is still
   // a valid bound, only no longer tied to the proximal point
-  ok = solve_restricted( "free" );
+  ok = solve_restricted( "free" , 2 );
 
  return( ok );
 
@@ -1622,7 +1661,7 @@ bool PrimalProximalHeur::recover_primal( double & cost )
 
 bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
 					   const char * stage , double & cost ,
-					   const std::string & bcfg )
+					   const std::string & bcfg , int start )
 {
  auto recovery = new_aux_solver( bsc );
 
@@ -1742,12 +1781,26 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
      *f_log << "  no MIP start for the recovery: " << why << std::endl;
    }
 
+ // the best solution found so far in the Variable that are not fixed, for
+ // a Solver that starts from the point they hold [see intRecoveryStart];
+ // the values they had are back before its solution is read
+ std::unique_ptr< Solution > held;
+ if( start && ( blk == f_Block ) && ( ! v_best_sol.empty() ) &&
+     ( ( start > 1 ) || ( ! dynamic_cast< MILPSolver * >( recovery ) ) ) ) {
+  held.reset( current_solution( f_Block ) );
+  write_where_free( f_Block , v_best_sol.front().first );
+  }
+
  const auto rec_t0 = std::chrono::steady_clock::now();
  const auto rc = recovery->compute( true );
  f_rec_time += std::chrono::duration< double >(
  		    std::chrono::steady_clock::now() - rec_t0 )
  		    .count();
  ++f_rec_calls;
+
+ if( held )
+  write_where_free( f_Block , held.get() );
+
  // kLowPrecision is a heuristic that has found a solution, which is what
  // a recovery is asked for
  const bool ok = ( rc >= kOK ) &&

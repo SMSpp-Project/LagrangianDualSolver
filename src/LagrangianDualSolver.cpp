@@ -1568,32 +1568,8 @@ void LagrangianDualSolver::get_dual_solution( Configuration * solc )
 
  get_duals:
 
- auto Ls = LagrDual->get_static_variable_v< ColVariable >( "Lambda_s" );
- auto Lsit = Ls->begin();
- auto Ld = LagrDual->get_dynamic_variable< ColVariable >( "Lambda_d" );
- auto Ldit = Ld->begin();
+ write_relaxed_duals();
 
- // the Lagrangian variables come in the order in which the constraints were
- // scanned, which is the storage order of the groups, so the same walk
- // gives back the duals
- auto write_duals = [ & ]( const Vec_Group & groups , auto & it ) {
-  for( const auto & group : groups ) {
-   if( ! group )
-    continue;
-   group->for_each_as< FRowConstraint >( [ & ]( FRowConstraint & con ) {
-     auto val = ( it++ )->get_value();
-     if( NNMult && to_be_reversed( con ) )
-      val = - val;
-     con.set_dual( val );
-     } );
-   }
-  };
-
- for( auto rb : v_relaxed )
-  write_duals( rb->get_static_constraint_groups() , Lsit );
-
- for( auto rb : v_relaxed )
-  write_duals( rb->get_dynamic_constraint_groups() , Ldit );
  }  // end( LagrangianDualSolver::get_dual_solution )
 
 /*--------------------------------------------------------------------------*/
@@ -1818,6 +1794,42 @@ bool LagrangianDualSolver::to_be_reversed( const FRowConstraint & con )
 
  return( false );
  }
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::write_relaxed_duals( void )
+{
+ if( ! LagrDual )
+  return;
+
+ auto Ls = LagrDual->get_static_variable_v< ColVariable >( "Lambda_s" );
+ auto Lsit = Ls->begin();
+ auto Ld = LagrDual->get_dynamic_variable< ColVariable >( "Lambda_d" );
+ auto Ldit = Ld->begin();
+
+ // the Lagrangian variables come in the order in which the constraints were
+ // scanned, which is the storage order of the groups, so the same walk
+ // gives back the duals
+ auto write_duals = [ & ]( const Vec_Group & groups , auto & it ) {
+  for( const auto & group : groups ) {
+   if( ! group )
+    continue;
+   group->for_each_as< FRowConstraint >( [ & ]( FRowConstraint & con ) {
+     auto val = ( it++ )->get_value();
+     if( NNMult && to_be_reversed( con ) )
+      val = - val;
+     con.set_dual( val );
+     } );
+   }
+  };
+
+ for( auto rb : v_relaxed )
+  write_duals( rb->get_static_constraint_groups() , Lsit );
+
+ for( auto rb : v_relaxed )
+  write_duals( rb->get_dynamic_constraint_groups() , Ldit );
+
+ }  // end( LagrangianDualSolver::write_relaxed_duals )
 
 /*--------------------------------------------------------------------------*/
 

@@ -2418,6 +2418,15 @@ FRowConstraint * constraint_with_index( Index i ) {
  double dual2mult( const FRowConstraint & con );
 
 /*--------------------------------------------------------------------------*/
+/* Writes the current Lagrangian multipliers, i.e., the values the Variable
+ * of the Lagrangian Dual hold (the last point the inner Solver has written
+ * there), as the duals of the relaxed FRowConstraint, changed sign if they
+ * are reversed [see to_be_reversed()]: the last part of get_dual_solution(),
+ * which solves nothing and asks the inner Solver for nothing. */
+
+ void write_relaxed_duals( void );
+
+/*--------------------------------------------------------------------------*/
 /** The sum of the constant terms of the Objective of the Block whose
  * constraints are relaxed [see v_relaxed], which have no Variable: it is the
  * constant term of the Lagrangian function, hence of the Objective of the

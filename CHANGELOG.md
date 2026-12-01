@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `intRecoveryStart` of `PrimalProximalHeur`: the stages of the primal
+  recovery of `strRecoveryBSC` start from the best solution found so far,
+  written into the Variables they do not fix and taken back after the
+  Solver has run: the stage "free" whatever the Solver is, the stages
+  "full" and "ones" when it is not a `:MILPSolver`, so that a heuristic that
+  improves the point the Variables hold starts from it
+
+- `intRecoveryPrices` of `PrimalProximalHeur`: before each primal recovery
+  the current Lagrangian multipliers are written as the duals of the
+  relaxed constraints, by `write_relaxed_duals()` of
+  `LagrangianDualSolver`, the last part of `get_dual_solution()`, which
+  solves nothing
+
+- `intPenaltyRecoveryOnce` of `PrimalProximalHeur`: the restricted problem
+  of `strPenaltyRecoveryBSC` is solved only by the first `compute()` since
+  `set_Block()` that gets to it, the root of a branch-and-bound whose nodes
+  then only run the primal recovery of `strRecoveryBSC`
+
 - `strPenaltyRecoveryBSC` and `dblPenaltyRecoveryFrac` of
   `PrimalProximalHeur`: after the Lagrangian Dual of the original objective,
   the restricted problem where only the share `dblPenaltyRecoveryFrac` of
