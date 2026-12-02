@@ -1876,6 +1876,38 @@ bool PrimalProximalHeur::add_solution( void )
  }  // end( PrimalProximalHeur::add_solution )
 
 /*--------------------------------------------------------------------------*/
+// takes the father away from the LagBFunction holding the sub-Block for its
+// lifetime: the proximal term is written over the Lagrangian costs, which
+// the Solver of f_Block have not seen [see LagBFunction::add_Modification()],
+// and is gone before compute() returns, so its Modification are for the
+// LagBFunction only. Forwarded to f_Block, they would add to the costs of
+// its Solver the difference from costs these never had
+
+namespace {
+
+class ProximalUnseen {
+ public:
+  ProximalUnseen( const std::vector< LagBFunction * > & lbfs ,
+		  Block * father , bool on )
+   : f_lbfs( on ? lbfs : std::vector< LagBFunction * >() ) ,
+     f_father( father ) {
+   for( auto lbf : f_lbfs )
+    lbf->set_f_Block( nullptr );
+   }
+  ~ProximalUnseen() {
+   for( auto lbf : f_lbfs )
+    lbf->set_f_Block( f_father );
+   }
+  ProximalUnseen( const ProximalUnseen & ) = delete;
+  ProximalUnseen & operator=( const ProximalUnseen & ) = delete;
+ private:
+  std::vector< LagBFunction * > f_lbfs;
+  Block * f_father;
+ };
+
+}  // end( anonymous namespace )
+
+/*--------------------------------------------------------------------------*/
 
 void PrimalProximalHeur::add_penalty_terms( void )
 {
@@ -1883,6 +1915,8 @@ void PrimalProximalHeur::add_penalty_terms( void )
  // of every sub-Block, using the dictionaries built in initialize(). The
  // update is bundled inside an Observer channel so all the Modification land
  // atomically as one GroupModification.
+
+ ProximalUnseen unseen( v_LBF , f_Block , ! iBCopy );
 
  Index pos   = 0;
  Index index = 0;
@@ -1964,6 +1998,8 @@ void PrimalProximalHeur::remove_penalty_terms( void )
  // coefficients of every sub-Block's inner objective Function, using the
  // dictionaries built in initialize(). Bundled inside an Observer channel
  // like add_penalty_terms().
+
+ ProximalUnseen unseen( v_LBF , f_Block , ! iBCopy );
 
  Index index = 0;
 
