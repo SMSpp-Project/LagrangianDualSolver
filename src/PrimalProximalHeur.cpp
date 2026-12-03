@@ -127,6 +127,11 @@ void PrimalProximalHeur::set_Block( Block * block )
  if( f_Block )           // was already attached to a Block
   guts_of_destructor();  // release the PPH-specific state first
 
+ // the incumbent and the Solver of the improvement are of the old Block
+ release_incumbent();
+ f_imp_ran = false;
+ f_pph_calls = 0;
+
  // with intWarmStartOnce the warm start is done here, before the
  // Lagrangian Dual is formed and the inner Solver attached, so that the
  // base set_Block() starts the multipliers from the duals just computed,
@@ -360,6 +365,12 @@ void PrimalProximalHeur::set_par( idx_type par , int value )
   case( intRecoveryStart ):     RecStart = ( value != 0 ); break;
   case( intRecoveryPrices ):    RecPrices = ( value != 0 ); break;
   case( intPenaltyRecoveryOnce ): PenRecOnce = ( value != 0 ); break;
+  case( intRINSFreq ):
+   if( value < 0 )
+    throw( std::invalid_argument( "PrimalProximalHeur::set_par: "
+				  "intRINSFreq is negative" ) );
+   RINSFreq = value;
+   break;
   case( intMaxThread ):  MaxThread = value; break;
   case( intLogVerb ):
    logVerb = value & 3;
@@ -377,6 +388,7 @@ void PrimalProximalHeur::set_par( idx_type par , double value )
  switch( par ) {
   case( dbl_penaltyFactor ): R = value; break;
   case( dblPenaltyRecoveryFrac ): PenRecFrac = value; break;
+  case( dblRINSAgreeTol ): RINSTol = value; break;
 
   // the accuracy required of the heuristic, and the time it is given, are
   // those of this algorithm; the accuracy the inner Solver solves the
@@ -402,6 +414,15 @@ void PrimalProximalHeur::set_par( idx_type par , std::string && value )
   PenRecBCfg = std::move( value );
  else if( par == strRecoveryBCfg )
   RecBCfg = std::move( value );
+ else if( par == strImproveBSC ) {
+  if( value != ImproveBSC ) {  // the kept Solver is of the old file
+   delete f_improver;
+   f_improver = nullptr;
+   }
+  ImproveBSC = std::move( value );
+  }
+ else if( par == strRINSBSC )
+  RINSBSC = std::move( value );
  else
   LagrangianDualSolver::set_par( par , std::move( value ) );
 
@@ -602,6 +623,8 @@ int PrimalProximalHeur::compute( bool changedvars )
   }
 
  lock();  // lock the Solver mutex
+
+ ++f_pph_calls;
 
  auto elapsed = [ this ]() -> double {
   const std::chrono::duration< double > el =
@@ -1249,6 +1272,34 @@ int PrimalProximalHeur::compute( bool changedvars )
    record_feasible( rec_cost );
   }
 
+ // the restricted problem of the binaries on which the convexified solution
+ // and the incumbent agree [see intRINSFreq], then the improvement of the
+ // incumbent [see strImproveBSC], each at its own pace, also where the
+ // heuristic does not run; neither when the gap is closed
+ keep_incumbent();
+ if( ( RINSFreq > 0 ) && ( ! RINSBSC.empty() ) && f_incumbent &&
+     ( ! gap_closed() ) &&
+     ( ( ( f_pph_calls - 1 ) % RINSFreq == 0 ) ||
+       incumbent_better( f_rins_value ) ) ) {
+  f_rins_value = f_inc_value;
+  double rec_cost;
+  if( rins_recovery( rec_cost ) && is_recovered_feasible( rec_cost ) )
+   record_feasible( rec_cost );
+  keep_incumbent();
+  }
+
+ if( ( ! ImproveBSC.empty() ) && ( ! gap_closed() ) &&
+     ( ( ! f_imp_ran ) || ( f_incumbent && incumbent_better( f_imp_value ) ) )
+     ) {
+  f_imp_ran = true;
+  double rec_cost;
+  if( improve_incumbent( rec_cost ) && is_recovered_feasible( rec_cost ) )
+   record_feasible( rec_cost );
+  keep_incumbent();
+  if( f_incumbent )
+   f_imp_value = f_inc_value;
+  }
+
  if( pph_stats )
   std::cout << "PPHSTAT end converged " << is_the_same << " rec_time_cum "
 	    << f_rec_time << " rec_calls_cum " << f_rec_calls
@@ -1661,9 +1712,19 @@ bool PrimalProximalHeur::recover_primal( double & cost )
 
 bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
 					   const char * stage , double & cost ,
-					   const std::string & bcfg , int start )
+					   const std::string & bcfg , int start ,
+					   bool mip_start , CDASolver * kept )
 {
- auto recovery = new_aux_solver( bsc );
+ auto recovery = kept ? kept : new_aux_solver( bsc );
+ const double own_time = recovery->get_dbl_par( dblMaxTime );
+
+ // a kept Solver is given back its own time limit, and it is not deleted
+ auto done_with = [ & ]() {
+  if( kept )
+   kept->set_par( dblMaxTime , own_time );
+  else
+   delete recovery;
+  };
 
  Index index = 0;
 
@@ -1708,7 +1769,7 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
  if( ! give_time_left( recovery ) ) {
   LOG_VERB( 2 )
    *f_log << "  recover_primal[ " << stage << " ]: out of time" << std::endl;
-  delete recovery;
+  done_with();
   return( false );
   }
 
@@ -1728,7 +1789,7 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
 	   << e.what() << ")" << std::endl;
    }
   if( ( ! copy ) || ( copy == f_Block ) ) {
-   delete recovery;
+   done_with();
    return( false );
    }
 
@@ -1737,7 +1798,7 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
   if( ! bc ) {
    delete c;
    delete copy;
-   delete recovery;
+   done_with();
    throw( std::invalid_argument( "PrimalProximalHeur::solve_restricted: " +
 				 bcfg + " is not a BlockConfig" ) );
    }
@@ -1753,7 +1814,7 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
 	   << to.size() << " Variable, the Block " << from.size()
 	   << std::endl;
    delete copy;
-   delete recovery;
+   done_with();
    return( false );
    }
   for( Index i = 0 ; i < from.size() ; ++i )
@@ -1772,10 +1833,10 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
  // that fixes the binaries elsewhere, which the solver then ignores, but
  // it is for the last attempt, which fixes none); it is a solution of
  // f_Block, so a copy is given none
- if( RecMIPStart && ( blk == f_Block ) && ( ! v_best_sol.empty() ) )
+ const auto best = best_start();
+ if( ( RecMIPStart || mip_start ) && ( blk == f_Block ) && best )
   if( auto milp = dynamic_cast< MILPSolver * >( recovery ) ) {
-   const auto why = give_mip_start( milp , f_Block ,
-                                    v_best_sol.front().first );
+   const auto why = give_mip_start( milp , f_Block , best );
    if( ! why.empty() )
     LOG_VERB( 1 )
      *f_log << "  no MIP start for the recovery: " << why << std::endl;
@@ -1785,10 +1846,10 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
  // a Solver that starts from the point they hold [see intRecoveryStart];
  // the values they had are back before its solution is read
  std::unique_ptr< Solution > held;
- if( start && ( blk == f_Block ) && ( ! v_best_sol.empty() ) &&
+ if( start && ( blk == f_Block ) && best &&
      ( ( start > 1 ) || ( ! dynamic_cast< MILPSolver * >( recovery ) ) ) ) {
   held.reset( current_solution( f_Block ) );
-  write_where_free( f_Block , v_best_sol.front().first );
+  write_where_free( f_Block , best );
   }
 
  const auto rec_t0 = std::chrono::steady_clock::now();
@@ -1825,7 +1886,10 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
    *f_log << "infeasible" << std::endl;
   }
 
- delete recovery;
+ // a kept Solver is not left on a copy that is about to be deleted
+ if( kept && ( blk != f_Block ) )
+  kept->set_Block( nullptr );
+ done_with();
  if( blk != f_Block )
   delete blk;
  return( ok );
@@ -1882,6 +1946,144 @@ bool PrimalProximalHeur::penalty_recovery( double & cost )
  return( ok );
 
  }  // end( PrimalProximalHeur::penalty_recovery )
+
+/*--------------------------------------------------------------------------*/
+
+bool PrimalProximalHeur::rins_recovery( double & cost )
+{
+ if( ! f_incumbent )
+  return( false );
+
+ // the reference point: the convexified solution, or else the Lagrangian
+ // one, in the order of idx_to_var_sbi1
+ const auto & ref = v_LagrConvSol.size() == NumStatVar ? v_LagrConvSol
+                                                       : v_LagrInitSol;
+ if( ref.size() != NumStatVar )
+  return( false );
+
+ // the values of the binaries in the incumbent, read out of the Variable
+ // it is written into, which are then given back what they held
+ std::vector< double > inc( NumStatVar );
+ {
+  std::unique_ptr< Solution > held( current_solution( f_Block ) );
+  write_where_free( f_Block , f_incumbent );
+  Index k = 0;
+  for( const auto & sbd : idx_to_var_sbi1 )
+   for( const auto & dv : sbd )
+    inc[ k++ ] = std::round( dv.second->get_value() );
+  write_where_free( f_Block , held.get() );
+  }
+
+ // the binaries that agree are fixed to their value in the incumbent;
+ // eNoMod keeps the fixing invisible to the Solver attached to f_Block, and
+ // it is undone before returning
+ std::vector< ColVariable * > fixed;
+ Index k = 0;
+ Index nfree = 0;
+ for( const auto & sbd : idx_to_var_sbi1 )
+  for( const auto & dv : sbd ) {
+   const auto pv = dv.second;
+   const Index h = k++;
+   if( pv->is_fixed() )
+    continue;
+   if( std::abs( ref[ h ] - inc[ h ] ) > RINSTol ) {
+    ++nfree;
+    continue;
+    }
+   pv->set_value( inc[ h ] );
+   pv->is_fixed( true , eNoMod );
+   fixed.push_back( pv );
+   }
+
+ LOG_VERB( 2 )
+  *f_log << "  rins_recovery: " << nfree << " of " << NumStatVar
+         << " binaries free" << std::endl;
+
+ bool ok = false;
+ if( nfree > 0 )
+  ok = solve_restricted( RINSBSC , "RINS" , cost , PenRecBCfg , 0 , true );
+
+ for( auto v : fixed )
+  v->is_fixed( false , eNoMod );
+
+ return( ok );
+
+ }  // end( PrimalProximalHeur::rins_recovery )
+
+/*--------------------------------------------------------------------------*/
+
+bool PrimalProximalHeur::improve_incumbent( double & cost )
+{
+ if( ImproveBSC.empty() )
+  return( false );
+
+ if( ! f_improver )
+  f_improver = new_aux_solver( ImproveBSC );
+
+ // the current multipliers as the duals of the relaxed Constraint, for a
+ // Solver that prices by them [see intRecoveryPrices]
+ if( RecPrices )
+  write_relaxed_duals();
+
+ return( solve_restricted( ImproveBSC , "improve" , cost , {} , 2 , false ,
+                           f_improver ) );
+
+ }  // end( PrimalProximalHeur::improve_incumbent )
+
+/*--------------------------------------------------------------------------*/
+
+Solution * PrimalProximalHeur::best_start( void ) const
+{
+ if( v_best_sol.empty() )
+  return( f_incumbent );
+ const double value = v_best_sol.front().second;
+ if( f_incumbent && ( f_max ? ( f_inc_value > value )
+                            : ( f_inc_value < value ) ) )
+  return( f_incumbent );
+ return( v_best_sol.front().first );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PrimalProximalHeur::keep_incumbent( void )
+{
+ if( ( ImproveBSC.empty() && ( RINSFreq == 0 ) ) || v_best_sol.empty() )
+  return;
+
+ const double value = v_best_sol.front().second;
+ if( f_incumbent && ( f_max ? ( value <= f_inc_value )
+                            : ( value >= f_inc_value ) ) )
+  return;
+
+ delete f_incumbent;
+ f_incumbent = v_best_sol.front().first->clone();
+ f_inc_value = value;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool PrimalProximalHeur::incumbent_better( double value ) const
+{
+ if( ! f_incumbent )
+  return( false );
+ if( ! std::isfinite( value ) )
+  return( true );
+ const double tol = 1e-9 * std::max( 1.0 , std::abs( value ) );
+ return( f_max ? ( f_inc_value > value + tol )
+               : ( f_inc_value < value - tol ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PrimalProximalHeur::release_incumbent( void )
+{
+ delete f_improver;
+ f_improver = nullptr;
+ delete f_incumbent;
+ f_incumbent = nullptr;
+ f_inc_value = f_imp_value = f_rins_value =
+  f_max ? - Inf< double >() : Inf< double >();
+ }
 
 /*--------------------------------------------------------------------------*/
 

@@ -1,0 +1,166 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - BSPar-stage.txt - - - - - - - - - - - - - - -
+#
+# A txt description of the BlockSolverConfig of test_primal_stages.cpp: a
+# GRBMILPSolver, which gives the optimum, and five PrimalProximalHeur: that
+# of PPHCfg-sol.txt, the same with the Solver of the restricted problem of
+# RINS but intRINSFreq 0, that of PPHCfg-weak.txt, which finds poor
+# solutions by itself, the same improving the incumbent by a GRBMILPSolver
+# on the whole Block, and the same with RINS at every compute(). The
+# tester takes them in this order.
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+BlockSolverConfig  # exact type of the Configuration object
+
+0  # the BlockSolverConfig is not a "differential" one
+
+6  # number of (the names of) Solver in this BlockSolverConfig
+
+# now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
+GRBMILPSolver       # name of 1st Solver
+PrimalProximalHeur  # name of 2nd Solver
+PrimalProximalHeur  # name of 3rd Solver
+PrimalProximalHeur  # name of 4th Solver
+PrimalProximalHeur  # name of 5th Solver
+PrimalProximalHeur  # name of 6th Solver
+
+6  # number of ComputeConfig in this BlockSolverConfig
+
+# now all the ComputeConfig
+# 1st ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+*MILPCfg-sol.txt
+
+# 2nd ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+*PPHCfg-sol.txt
+
+# 3rd ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# RINS off: its Solver, but intRINSFreq 0
+
+*PPHCfg-sol.txt +
+
+1  # f_diff == 1 ==> only the entries listed below are changed
+
+0  # number of integer parameters
+
+# now all the integer parameters
+# [none]
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+1  # number of string parameters
+
+# now all the string parameters
+strRINSBSC  InnerBSCfg-sol.txt  # the Solver of RINS
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 4th ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+*PPHCfg-weak.txt
+
+# 5th ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# the improvement of the incumbent
+
+*PPHCfg-weak.txt +
+
+1  # f_diff == 1 ==> only the entries listed below are changed
+
+0  # number of integer parameters
+
+# now all the integer parameters
+# [none]
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+1  # number of string parameters
+
+# now all the string parameters
+strImproveBSC  InnerBSCfg-sol.txt  # the improvement
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 6th ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# RINS at every compute()
+
+*PPHCfg-weak.txt +
+
+1  # f_diff == 1 ==> only the entries listed below are changed
+
+1  # number of integer parameters
+
+# now all the integer parameters
+intRINSFreq  1  # RINS at every compute()
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+1  # number of string parameters
+
+# now all the string parameters
+strRINSBSC  InnerBSCfg-sol.txt  # the Solver of RINS
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# end of 6th ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - -
+# end of BlockSolverConfig - - - - - - - - - - - - - - - - - - - - - - - - -
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - END BSPar-stage.txt - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

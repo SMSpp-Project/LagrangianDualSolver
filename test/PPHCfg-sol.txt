@@ -1,0 +1,51 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - PPHCfg-sol.txt  - - - - - - - - - - - - - - -
+#
+# The ComputeConfig of the PrimalProximalHeur of test_proximal_inplace.cpp
+# [see BSPar-prox.txt] and of test_primal_stages.cpp [see BSPar-stage.txt
+# and PPHCfg-weak.txt]: that of LDCfg-sol.txt with the proximal term and a
+# bound on the iterations of the heuristic.
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+*LDCfg-sol.txt +
+
+1  # f_diff == 1 ==> only the entries listed below are changed
+
+1  # number of integer parameters
+
+# now all the integer parameters
+intMaxIter         10  # iterations of the heuristic
+
+1  # number of double parameters
+
+# now all the double parameters
+dbl_penaltyFactor   1  # weight of the proximal term
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - -  END PPHCfg-sol.txt - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

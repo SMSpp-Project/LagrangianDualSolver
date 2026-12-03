@@ -3,12 +3,11 @@
 #
 # The ComputeConfig of the LagrangianDualSolver of test_partial_solution.cpp,
 # of the LagrangianDualRelaxationSolver of test_delta_cutoff.cpp [see
-# BSPar-delta.txt] and of the PrimalProximalHeur of
-# test_proximal_inplace.cpp [see BSPar-prox.txt]: the inner Solver is a
-# BundleSolver, with no easy component, whose master problem is solved as
-# MPBCfg-sol.txt says, and each sub-Block is solved as InnerBSCfg-sol.txt
-# says; the sub-Block are not copied, so that the solution is written in
-# them directly.
+# BSPar-delta.txt] and of the PrimalProximalHeur of PPHCfg-sol.txt: the
+# inner Solver is a BundleSolver, with no easy component, whose master
+# problem is solved as MPBCfg-sol.txt says, and each sub-Block is solved as
+# InnerBSCfg-sol.txt says; the sub-Block are not copied, so that the
+# solution is written in them directly.
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

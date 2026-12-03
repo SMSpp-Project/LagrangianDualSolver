@@ -3,7 +3,7 @@
 #
 # A txt description of the BlockSolverConfig of test_proximal_inplace.cpp:
 # a GRBMILPSolver, which solves the Block, and a PrimalProximalHeur with
-# LDCfg-sol.txt, which works on the sub-Block themselves and solves the
+# PPHCfg-sol.txt, which works on the sub-Block themselves and solves the
 # Lagrangian Dual for real, with the proximal term on. The tester takes
 # them in this order.
 #
@@ -27,45 +27,7 @@ PrimalProximalHeur  # name of 2nd Solver
 *MILPCfg-sol.txt
 
 # 2nd ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-# that of LDCfg-sol.txt with the proximal term and a bound on the
-# iterations of the heuristic
-
-*LDCfg-sol.txt +
-
-1  # f_diff == 1 ==> only the entries listed below are changed
-
-1  # number of integer parameters
-
-# now all the integer parameters
-intMaxIter         10  # iterations of the heuristic
-
-1  # number of double parameters
-
-# now all the double parameters
-dbl_penaltyFactor   1  # weight of the proximal term
-
-0  # number of string parameters
-
-# now all the string parameters
-# [none]
-
-0  # number of vector-of-int parameters
-
-# now all the vector-of-int parameters
-# [none]
-
-0  # number of vector-of-double parameters
-
-# now all the vector-of-double parameters
-# [none]
-
-0  # number of vector-of-string parameters
-
-# now all the vector-of-string parameters
-# [none]
-
-# pointer to the "extra" Configuration
-*  # [none]
+*PPHCfg-sol.txt
 
 # end of 2nd ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - -
 # end of BlockSolverConfig - - - - - - - - - - - - - - - - - - - - - - - - -

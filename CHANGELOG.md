@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `strImproveBSC` of `PrimalProximalHeur`: a Solver (say, a local search)
+  that starts from the incumbent, the best solution found since
+  `set_Block()`, runs at the end of the first `compute()` and then only at
+  the end of a `compute()` where the incumbent has improved since its last
+  run, also where `intHeurFreq` of `LagrangianDualRelaxationSolver` skips
+  the heuristic; the Solver is made once and kept until the next
+  `set_Block()`, so that what it keeps between calls (a pool of solutions)
+  survives; off by default
+
+- `strRINSBSC`, `intRINSFreq` and `dblRINSAgreeTol` of `PrimalProximalHeur`:
+  every `intRINSFreq` calls to `compute()` since `set_Block()`, and when the
+  incumbent has improved, the restricted problem where the binaries whose
+  value in the convexified solution is within `dblRINSAgreeTol` of that in
+  the incumbent are fixed to it, the others free, is solved by the Solver of
+  `strRINSBSC` with the incumbent as MIP start (RINS of Danna, Rothberg and
+  Le Pape), e.g., a `:MILPSolver` with a limit on the nodes; off by default
+
 - `intRecoveryStart` of `PrimalProximalHeur`: the stages of the primal
   recovery of `strRecoveryBSC` start from the best solution found so far,
   written into the Variables they do not fix and taken back after the

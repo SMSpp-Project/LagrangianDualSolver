@@ -75,6 +75,22 @@ if (TARGET SMS++::BundleSolver)
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 endif ()
 
+# ----- primal_stages_test ------------------------------------------------- #
+# strImproveBSC and RINS of PrimalProximalHeur on small random instances of
+# the Generalized Assignment Problem: off, they change nothing, on, they
+# give feasible assignments no worse than without them, the optimum when
+# the improvement is a GRBMILPSolver on the whole Block; it reads
+# BSPar-stage.txt and the files it names from the working directory
+if (TARGET SMS++::BundleSolver)
+    add_executable(primal_stages_test test_primal_stages.cpp)
+    target_link_libraries(primal_stages_test PRIVATE
+                          SMS++::LagrangianDualSolver
+                          SMS++::BundleSolver)
+    add_test(NAME primal_stages_test
+             COMMAND primal_stages_test
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+endif ()
+
 # ----- the label of this module's tests ------------------------------------ #
 
 # The label lets the module CI select exactly the tests exercising this module
