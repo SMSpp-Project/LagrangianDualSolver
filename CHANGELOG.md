@@ -113,6 +113,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `PrimalProximalHeur` on the sub-Block themselves (`int_LDSlv_iBCopy` 0)
+  no longer leaves wrong costs to the other Solver of the Block: the
+  Modification of its proximal term, written over the Lagrangian costs that
+  these have never seen, reached them, and the differences they carry,
+  taken from the Lagrangian costs, were added to their own, so that a
+  `MILPSolver` computed after it, as after a `LagrangianDualRelaxationSolver`
+  of a `BranchAndXSolver`, solved a problem with other costs; they are now
+  for the `LagBFunction` holding the sub-Block only, the term being gone
+  before `compute()` returns, and `proximal_inplace_test` checks it
+
 - `get_int_par( intLogVerb )` of `PrimalProximalHeur` gives the value set,
   the verbosity of `LagrangianDualSolver` taken 4 times as `set_par()` reads
   it, not 16 times
