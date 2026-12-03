@@ -41,6 +41,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the solution mapped back; `strRecoveryBCfg` does the same for the
   restricted problems of the primal recovery of `strRecoveryBSC`
 
+- `strNodeISCfg` of `LagrangianDualRelaxationSolver`, the file of a
+  `ComputeConfig` that the inner `Solver` is given at every `compute()` after
+  the first one since `set_Block()`, i.e., at the nodes of a Branch-and-Bound
+  whose root is the first call, e.g., fewer iterations and a coarser accuracy
+  than at the root; the inner `Solver` gets back its `ComputeConfig` at the
+  next first call
+
 - `intWarmStartOnce` of `PrimalProximalHeur`, which runs the warm start of
   `strWarmStartBSC` once, in `set_Block()`, before the Lagrangian Dual is
   formed, so that in a branch-and-bound the continuous relaxation is solved
@@ -121,6 +128,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   solve, with newer coordinates set to zero; the restart requested through
   `intRstAlg` lasts for that solve only, including cutoff and error exits
   and the inner iterations of `PrimalProximalHeur`
+
+- strong branching gives the solves of the children what is left of
+  `dblMaxTime` of the node, and solves no more of them once it is over, a
+  child not solved counting as no improvement and as no observation of the
+  pseudocosts
 
 - strong branching starts both children from the same parent multipliers,
   queues that centre again afterwards, and undoes each trial branch also
