@@ -40,6 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the statistics of `PrimalProximalHeur` are printed on its log at
+  verbosity 3 of its own part of `intLogVerb`, rather than on `std::cout`
+  when the environment variable `SFDCR_STATS` is set
+
 - the primal recovery of `PrimalProximalHeur` takes the solution of a
   Solver of `strRecoveryBSC` that returns `kLowPrecision`, as a heuristic
   that has found one does, besides those of the status in [ `kOK` ,

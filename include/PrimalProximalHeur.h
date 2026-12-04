@@ -329,6 +329,11 @@ class PrimalProximalHeur : public LagrangianDualSolver
   *                 = 1 : only the anomalies (no binary Variable to penalise,
   *                       time limit hit in the middle of the loop);
   *                 = 2 : detailed iteration-by-iteration log;
+  *                 = 3 : as 2, plus the "PPHSTAT" statistics lines: the
+  *                       distance of each solution from the proximal
+  *                       center, and per iteration the time of the
+  *                       Lagrangian Dual and the cumulative time of the
+  *                       primal recovery;
   *
   *               - w == \p value >> 2, i.e., \p value with the first two
   *                 bits killed, which is passed to LagrangianDualSolver and
