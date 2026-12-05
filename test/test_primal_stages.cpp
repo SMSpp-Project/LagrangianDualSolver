@@ -12,16 +12,18 @@
  *     `- A_m-1  the same for agent m - 1
  *
  * to which BSPar-stage.txt attaches a GRBMILPSolver, which gives the
- * optimum, and five PrimalProximalHeur, whose Lagrangian Dual is solved for
+ * optimum, and six PrimalProximalHeur, whose Lagrangian Dual is solved for
  * real: one with the parameters of PPHCfg-sol.txt, one with strRINSBSC but
- * intRINSFreq 0, which has to give the same solution, and three with
+ * intRINSFreq 0, which has to give the same solution, and four with
  * PPHCfg-weak.txt, whose primal recovery stops at the first feasible
  * solution: by itself, with strImproveBSC, whose Solver (a GRBMILPSolver on
  * the whole Block) has to give the optimum at the first compute() and does
- * not run at a second one, where the incumbent does not improve, and with
+ * not run at a second one, where the incumbent does not improve, with
  * RINS at every compute(), which has to give a solution no worse than the
- * weak one. Each solution has to be a feasible assignment
- * worth what the Solver says.
+ * weak one, and with strImproveBSC and intImproveAfter 1, which has to give
+ * the weak solution at the first compute() and the optimum at the second.
+ * Each solution has to be a feasible assignment worth what the Solver
+ * says.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -218,15 +220,15 @@ static void test( int m , int n )
 
  const std::vector< Solver * > s( root->get_registered_solvers().begin() ,
 				  root->get_registered_solvers().end() );
- if( s.size() != 6 ) {
+ if( s.size() != 7 ) {
   bsc->apply( root );
   delete bsc;
   delete root;
-  throw( std::invalid_argument( "BSPar-stage.txt does not register six "
+  throw( std::invalid_argument( "BSPar-stage.txt does not register seven "
 				"Solver" ) );
   }
 
- std::vector< double > sopt , sdef , soff , sweak , simp , srins;
+ std::vector< double > sopt , sdef , soff , sweak , simp , srins , slate;
  const double opt = run( s[ 0 ] , in , tag + " MILPSolver" , sopt );
  const double def = run( s[ 1 ] , in , tag + " default" , sdef );
  const double off = run( s[ 2 ] , in , tag + " RINS off" , soff );
@@ -252,9 +254,23 @@ static void test( int m , int n )
  check( rins2 >= opt - 1e-6 , tag + ": RINS gives " + std::to_string( rins2 )
 	+ " at the second call" );
 
+ // the improvement from the second compute() on: at the first one the
+ // weak heuristic alone, at the second the optimum
+ const double late = run( s[ 6 ] , in , tag + " late improvement" , slate );
+ check( ( late == weak ) && ( slate == sweak ) , tag + ": the late "
+	"improvement gives " + std::to_string( late ) + " at the first call, "
+	"the weak one " + std::to_string( weak ) );
+ const double late2 = run( s[ 6 ] , in , tag + " late improvement again" ,
+			   slate );
+ check( std::abs( late2 - opt ) <= 1e-6 , tag + ": the late improvement "
+	"gives " + std::to_string( late2 ) + " at the second call, the "
+	"optimum is " + std::to_string( opt ) );
+
  std::cout << tag << ": optimum " << opt << ", default " << def
 	   << ", weak " << weak << ", improvement " << imp << " and then "
-	   << imp2 << ", RINS " << rins << " and then " << rins2 << std::endl;
+	   << imp2 << ", RINS " << rins << " and then " << rins2
+	   << ", late improvement " << late << " and then " << late2
+	   << std::endl;
 
  bsc->apply( root );
  delete bsc;

@@ -123,6 +123,7 @@ void PrimalProximalHeur::set_Block( Block * block )
  release_incumbent();
  f_imp_ran = false;
  f_pph_calls = 0;
+ f_set_time = std::chrono::steady_clock::now();
 
  // with intWarmStartOnce the warm start is done here, before the
  // Lagrangian Dual is formed and the inner Solver attached, so that the
@@ -363,6 +364,12 @@ void PrimalProximalHeur::set_par( idx_type par , int value )
 				  "intRINSFreq is negative" ) );
    RINSFreq = value;
    break;
+  case( intImproveAfter ):
+   if( value < 0 )
+    throw( std::invalid_argument( "PrimalProximalHeur::set_par: "
+				  "intImproveAfter is negative" ) );
+   ImpAfter = value;
+   break;
   case( intMaxThread ):  MaxThread = value; break;
   case( intLogVerb ):
    logVerb = value & 3;
@@ -381,6 +388,7 @@ void PrimalProximalHeur::set_par( idx_type par , double value )
   case( dbl_penaltyFactor ): R = value; break;
   case( dblPenaltyRecoveryFrac ): PenRecFrac = value; break;
   case( dblRINSAgreeTol ): RINSTol = value; break;
+  case( dblImproveAfter ): ImpAfterTime = value; break;
 
   // the accuracy required of the heuristic, and the time it is given, are
   // those of this algorithm; the accuracy the inner Solver solves the
@@ -1280,9 +1288,20 @@ int PrimalProximalHeur::compute( bool changedvars )
   keep_incumbent();
   }
 
- if( ( ! ImproveBSC.empty() ) && ( ! gap_closed() ) &&
-     ( ( ! f_imp_ran ) || ( f_incumbent && incumbent_better( f_imp_value ) ) )
-     ) {
+ // the first run waits for intImproveAfter and dblImproveAfter
+ auto imp_due = [ this ]() -> bool {
+  if( f_imp_ran )
+   return( f_incumbent && incumbent_better( f_imp_value ) );
+  if( f_pph_calls <= Index( ImpAfter ) )
+   return( false );
+  if( ImpAfterTime <= 0 )
+   return( true );
+  const std::chrono::duration< double > el =
+   std::chrono::steady_clock::now() - f_set_time;
+  return( el.count() >= ImpAfterTime );
+  };
+
+ if( ( ! ImproveBSC.empty() ) && ( ! gap_closed() ) && imp_due() ) {
   f_imp_ran = true;
   double rec_cost;
   if( improve_incumbent( rec_cost ) && is_recovered_feasible( rec_cost ) )

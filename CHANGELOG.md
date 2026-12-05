@@ -18,6 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `set_Block()`, so that what it keeps between calls (a pool of solutions)
   survives; off by default
 
+- `intImproveAfter` and `dblImproveAfter` of `PrimalProximalHeur`: the
+  first run of the improvement of `strImproveBSC` waits for more than
+  `intImproveAfter` calls to `compute()` and for `dblImproveAfter` seconds
+  since `set_Block()`, so that a branch-and-bound does not spend the time
+  of a local search at the root of an instance it closes fast; 0, the
+  default, runs it at the first call as before
+
 - `strRINSBSC`, `intRINSFreq` and `dblRINSAgreeTol` of `PrimalProximalHeur`:
   every `intRINSFreq` calls to `compute()` since `set_Block()`, and when the
   incumbent has improved, the restricted problem where the binaries whose
