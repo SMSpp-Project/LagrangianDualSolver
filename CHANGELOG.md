@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the solution mapped back; `strRecoveryBCfg` does the same for the
   restricted problems of the primal recovery of `strRecoveryBSC`
 
+- `strNodeISCfg` of `LagrangianDualRelaxationSolver`, the file of a
+  `ComputeConfig` that the inner `Solver` is given at every `compute()` after
+  the first one since `set_Block()`, i.e., at the nodes of a Branch-and-Bound
+  whose root is the first call, e.g., fewer iterations and a coarser accuracy
+  than at the root; the inner `Solver` gets back its `ComputeConfig` at the
+  next first call
+
 - `intWarmStartOnce` of `PrimalProximalHeur`, which runs the warm start of
   `strWarmStartBSC` once, in `set_Block()`, before the Lagrangian Dual is
   formed, so that in a branch-and-bound the continuous relaxation is solved
@@ -68,6 +75,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the statistics of `PrimalProximalHeur` are printed on its log at
+  verbosity 3 of its own part of `intLogVerb`, rather than on `std::cout`
+  when the environment variable `SFDCR_STATS` is set
+
 - the primal recovery of `PrimalProximalHeur` takes the solution of a
   Solver of `strRecoveryBSC` that returns `kLowPrecision`, as a heuristic
   that has found one does, besides those of the status in [ `kOK` ,
@@ -102,6 +113,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `PrimalProximalHeur` on the sub-Block themselves (`int_LDSlv_iBCopy` 0)
+  no longer leaves wrong costs to the other Solver of the Block: the
+  Modification of its proximal term, written over the Lagrangian costs that
+  these have never seen, reached them, and the differences they carry,
+  taken from the Lagrangian costs, were added to their own, so that a
+  `MILPSolver` computed after it, as after a `LagrangianDualRelaxationSolver`
+  of a `BranchAndXSolver`, solved a problem with other costs; they are now
+  for the `LagBFunction` holding the sub-Block only, the term being gone
+  before `compute()` returns, and `proximal_inplace_test` checks it
+
 - `get_int_par( intLogVerb )` of `PrimalProximalHeur` gives the value set,
   the verbosity of `LagrangianDualSolver` taken 4 times as `set_par()` reads
   it, not 16 times
@@ -117,6 +138,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   solve, with newer coordinates set to zero; the restart requested through
   `intRstAlg` lasts for that solve only, including cutoff and error exits
   and the inner iterations of `PrimalProximalHeur`
+
+- strong branching gives the solves of the children what is left of
+  `dblMaxTime` of the node, and solves no more of them once it is over, a
+  child not solved counting as no improvement and as no observation of the
+  pseudocosts
 
 - strong branching starts both children from the same parent multipliers,
   queues that centre again afterwards, and undoes each trial branch also

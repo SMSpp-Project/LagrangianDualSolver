@@ -60,6 +60,21 @@ if (TARGET SMS++::BundleSolver)
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 endif ()
 
+# ----- proximal_inplace_test ----------------------------------------------- #
+# A PrimalProximalHeur on the sub-Block themselves leaves the Block as it
+# found it: a GRBMILPSolver attached with it gives the same optimum before
+# and after it; it reads BSPar-prox.txt and the files it names from the
+# working directory
+if (TARGET SMS++::BundleSolver)
+    add_executable(proximal_inplace_test test_proximal_inplace.cpp)
+    target_link_libraries(proximal_inplace_test PRIVATE
+                          SMS++::LagrangianDualSolver
+                          SMS++::BundleSolver)
+    add_test(NAME proximal_inplace_test
+             COMMAND proximal_inplace_test
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+endif ()
+
 # ----- the label of this module's tests ------------------------------------ #
 
 # The label lets the module CI select exactly the tests exercising this module

@@ -389,6 +389,11 @@ class PrimalProximalHeur : public LagrangianDualSolver
   *                 = 1 : only the anomalies (no binary Variable to penalise,
   *                       time limit hit in the middle of the loop);
   *                 = 2 : detailed iteration-by-iteration log;
+  *                 = 3 : as 2, plus the "PPHSTAT" statistics lines: the
+  *                       distance of each solution from the proximal
+  *                       center, and per iteration the time of the
+  *                       Lagrangian Dual and the cumulative time of the
+  *                       primal recovery;
   *
   *               - w == \p value >> 2, i.e., \p value with the first two
   *                 bits killed, which is passed to LagrangianDualSolver and
@@ -1011,6 +1016,20 @@ class PrimalProximalHeur : public LagrangianDualSolver
   return( other_bound );
   }
 
+ /// the time left to the current compute() of dblMaxTime
+ /** What is left of MaxTime since f_start, Inf< double >() if there is no
+  * time limit; it may be negative. The reserve f_reserve left to the
+  * final recovery is not counted as left. */
+
+ double time_left( void ) const;
+
+ /// gives a Solver the time left to the heuristic, if any is
+ /** Sets the dblMaxTime of \p slvr to the minimum between its own and
+  * time_left(); returns false, having changed nothing, if no time is left,
+  * in which case the Solver is not to be compute()-d. */
+
+ bool give_time_left( Solver * slvr ) const;
+
 /*--------------------------------------------------------------------------*/
 /*---------------------------- PROTECTED FIELDS  ---------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -1197,20 +1216,6 @@ class PrimalProximalHeur : public LagrangianDualSolver
   * already attached to f_Block); the caller owns it and must delete it. */
 
  CDASolver * new_aux_solver( const std::string & cfgname );
-
- /// the time left to the current compute() of dblMaxTime
- /** What is left of MaxTime since f_start, Inf< double >() if there is no
-  * time limit; it may be negative. The reserve f_reserve left to the
-  * final recovery is not counted as left. */
-
- double time_left( void ) const;
-
- /// gives a Solver the time left to the heuristic, if any is
- /** Sets the dblMaxTime of \p slvr to the minimum between its own and
-  * time_left(); returns false, having changed nothing, if no time is left,
-  * in which case the Solver is not to be compute()-d. */
-
- bool give_time_left( Solver * slvr ) const;
 
  /// the time kept for the final recovery out of MaxTime [see dblMaxTime]
 

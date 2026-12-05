@@ -440,12 +440,23 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
   *   strBranchModel, one after the other, on the same features, giving
   *   them over max{ |L| , 1 } for the bound L of the node [see
   *   LearnedPseudoCosts]; with the empty string such a variable takes the
-  *   mean of the pseudocosts of the others. */
+  *   mean of the pseudocosts of the others;
+  *
+  * - strNodeISCfg [""]: the file of a ComputeConfig that the inner Solver
+  *   of the Lagrangian Dual is given at every compute() after the first one
+  *   since set_Block(), i.e., at the nodes of a Branch-and-Bound whose root
+  *   is the first call, on top of that of str_LDSlv_ISCfg [see
+  *   LagrangianDualSolver]; e.g., fewer iterations and a coarser accuracy,
+  *   the bound of a node being valid whenever the inner Solver stops. The
+  *   inner Solver gets back the ComputeConfig it had at the next first call
+  *   (say, after set_Block()). With the empty string the inner Solver keeps
+  *   one ComputeConfig for all the calls. */
 
  enum str_par_type_LDRS {
   strStrongLog = strLastPPHPar ,  ///< the file of the strong branching data
   strBranchModel ,                ///< the file of the model of eLearned
   strEstimateModel ,              ///< the priors of the pseudocosts
+  strNodeISCfg ,                  ///< the inner ComputeConfig at the nodes
   strLastLDRSPar      ///< first allowed new str parameter for derived classes
   };
 
@@ -897,6 +908,11 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
 
  bool fence_by_delta( void );
 
+ /// gives the inner Solver the ComputeConfig of strNodeISCfg if \p node,
+ /// and that it had before it otherwise [see strNodeISCfg]
+
+ void node_inner_ComputeConfig( bool node );
+
 /*--------------------------------------------------------------------------*/
 /*--------------------------- PRIVATE FIELDS -------------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -923,6 +939,18 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
  /// the priors of the pseudocosts, read from strEstimateModel at its first
  /// use
  LearnedPseudoCosts f_pc_model;
+
+ std::string f_node_iscfg;                 ///< strNodeISCfg
+
+ /// the ComputeConfig of strNodeISCfg, read at its first use
+ std::unique_ptr< ComputeConfig > f_node_cc;
+
+ /// the ComputeConfig the inner Solver had before that of strNodeISCfg,
+ /// given back at the first call [see strNodeISCfg]
+ std::unique_ptr< ComputeConfig > f_root_cc;
+
+ /// the inner Solver that has the ComputeConfig of strNodeISCfg, if any
+ const Solver * f_node_cc_on = nullptr;
 
  /// the branching of the LagrangianChange applied last, if it recorded one
  /// [see LagrangianChange::get_branching()], whose child the next compute()

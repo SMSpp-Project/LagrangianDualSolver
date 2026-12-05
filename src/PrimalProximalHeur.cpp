@@ -62,7 +62,6 @@
 #include "BlockSolverConfig.h"
 
 #include <chrono>
-#include <cstdlib>
 #include <iostream>
 
 #include <atomic>
@@ -70,13 +69,6 @@
 #include <cmath>
 #include <numeric>
 #include <tuple>
-
-// optional statistics (environment variable SFDCR_STATS): one line per
-// iteration with the time of the Lagrangian Dual and the cumulative time of
-// the primal recovery, printed on std::cout
-namespace {
- const bool pph_stats = ( std::getenv( "SFDCR_STATS" ) != nullptr );
- }
 
 #include <exception>
 
@@ -991,7 +983,7 @@ int PrimalProximalHeur::compute( bool changedvars )
 
   value_FUNCTION = get_funct_value();
 
-  if( pph_stats ) {
+  LOG_VERB( 3 ) {
    Index nchg = 0;
    double l1 = 0;
    for( Index ivar = 0 ; ivar < NumStatVar ; ++ivar ) {
@@ -999,11 +991,11 @@ int PrimalProximalHeur::compute( bool changedvars )
     if( dd > 1e-6 ) ++nchg;
     l1 += dd;
     }
-   std::cout << "PPHSTAT dist iter " << iters << " penalized " << penalized
-             << " nvars " << NumStatVar << " changed " << nchg << " l1 "
-             << l1 << " penalty " << penalty << " addterm " << addterm
-             << " value_bound " << value_bound << " funct " << value_FUNCTION
-             << std::endl;
+   *f_log << "PPHSTAT dist iter " << iters << " penalized " << penalized
+          << " nvars " << NumStatVar << " changed " << nchg << " l1 "
+          << l1 << " penalty " << penalty << " addterm " << addterm
+          << " value_bound " << value_bound << " funct " << value_FUNCTION
+          << std::endl;
    }
 
   LOG_VERB( 2 ) {
@@ -1136,14 +1128,14 @@ int PrimalProximalHeur::compute( bool changedvars )
 
   ++iters;
 
-  if( pph_stats )
-   std::cout << "PPHSTAT iter " << ( iters - 1 ) << " penalized " << penalized
-             << " dual_time " << stat_dual_time << " inner_iters "
-             << InnerSolver->get_elapsed_iterations() << " status " << res
-             << " inner_lb " << InnerSolver->get_lb() << " inner_ub "
-             << InnerSolver->get_ub() << " rec_time_cum " << f_rec_time
-             << " rec_calls_cum " << f_rec_calls << " elapsed " << elapsed()
-             << " best " << ( f_max ? get_lb() : get_ub() ) << std::endl;
+  LOG_VERB( 3 )
+   *f_log << "PPHSTAT iter " << ( iters - 1 ) << " penalized " << penalized
+          << " dual_time " << stat_dual_time << " inner_iters "
+          << InnerSolver->get_elapsed_iterations() << " status " << res
+          << " inner_lb " << InnerSolver->get_lb() << " inner_ub "
+          << InnerSolver->get_ub() << " rec_time_cum " << f_rec_time
+          << " rec_calls_cum " << f_rec_calls << " elapsed " << elapsed()
+          << " best " << ( f_max ? get_lb() : get_ub() ) << std::endl;
 
   // the accuracy required of the heuristic has been reached: the best
   // feasible solution found is within RelAcc of the optimum, since the
@@ -1203,10 +1195,10 @@ int PrimalProximalHeur::compute( bool changedvars )
   return( res );
   }
 
- if( pph_stats )
-  std::cout << "PPHSTAT loop_end iters " << iters << " rec_time_cum "
-	    << f_rec_time << " rec_calls_cum " << f_rec_calls
-	    << " elapsed " << elapsed() << std::endl;
+ LOG_VERB( 3 )
+  *f_log << "PPHSTAT loop_end iters " << iters << " rec_time_cum "
+         << f_rec_time << " rec_calls_cum " << f_rec_calls
+         << " elapsed " << elapsed() << std::endl;
 
  // final primal recovery: a Lagrangian point in general violates the
  // coupling constraints of f_Block. Now that the inner objectives have been
@@ -1227,10 +1219,10 @@ int PrimalProximalHeur::compute( bool changedvars )
    record_feasible( rec_cost );
   }
 
- if( pph_stats )
-  std::cout << "PPHSTAT end converged " << is_the_same << " rec_time_cum "
-	    << f_rec_time << " rec_calls_cum " << f_rec_calls
-	    << " elapsed " << elapsed() << std::endl;
+ LOG_VERB( 3 )
+  *f_log << "PPHSTAT end converged " << is_the_same << " rec_time_cum "
+         << f_rec_time << " rec_calls_cum " << f_rec_calls
+         << " elapsed " << elapsed() << std::endl;
 
  LOG_VERB( 2 )
   *f_log << "PrimalProximalHeur::compute: "
@@ -2147,6 +2139,38 @@ bool PrimalProximalHeur::add_solution( void )
  }  // end( PrimalProximalHeur::add_solution )
 
 /*--------------------------------------------------------------------------*/
+// takes the father away from the LagBFunction holding the sub-Block for its
+// lifetime: the proximal term is written over the Lagrangian costs, which
+// the Solver of f_Block have not seen [see LagBFunction::add_Modification()],
+// and is gone before compute() returns, so its Modification are for the
+// LagBFunction only. Forwarded to f_Block, they would add to the costs of
+// its Solver the difference from costs these never had
+
+namespace {
+
+class ProximalUnseen {
+ public:
+  ProximalUnseen( const std::vector< LagBFunction * > & lbfs ,
+		  Block * father , bool on )
+   : f_lbfs( on ? lbfs : std::vector< LagBFunction * >() ) ,
+     f_father( father ) {
+   for( auto lbf : f_lbfs )
+    lbf->set_f_Block( nullptr );
+   }
+  ~ProximalUnseen() {
+   for( auto lbf : f_lbfs )
+    lbf->set_f_Block( f_father );
+   }
+  ProximalUnseen( const ProximalUnseen & ) = delete;
+  ProximalUnseen & operator=( const ProximalUnseen & ) = delete;
+ private:
+  std::vector< LagBFunction * > f_lbfs;
+  Block * f_father;
+ };
+
+}  // end( anonymous namespace )
+
+/*--------------------------------------------------------------------------*/
 
 void PrimalProximalHeur::add_penalty_terms( void )
 {
@@ -2154,6 +2178,8 @@ void PrimalProximalHeur::add_penalty_terms( void )
  // of every sub-Block, using the dictionaries built in initialize(). The
  // update is bundled inside an Observer channel so all the Modification land
  // atomically as one GroupModification.
+
+ ProximalUnseen unseen( v_LBF , f_Block , ! iBCopy );
 
  Index pos   = 0;
  Index index = 0;
@@ -2235,6 +2261,8 @@ void PrimalProximalHeur::remove_penalty_terms( void )
  // coefficients of every sub-Block's inner objective Function, using the
  // dictionaries built in initialize(). Bundled inside an Observer channel
  // like add_penalty_terms().
+
+ ProximalUnseen unseen( v_LBF , f_Block , ! iBCopy );
 
  Index index = 0;
 
