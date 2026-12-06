@@ -47,6 +47,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `intMaxThread` of `PrimalProximalHeur` follows the convention of
+  `ThinComputeInterface`: it counts the threads of the consensus recovery
+  with the calling one, where it counted them besides it (k now gives the
+  k threads that k - 1 gave), 1 is the default and solves the components
+  one at a time, and 0 uses one thread per core
+
 - the statistics of `PrimalProximalHeur` are printed on its log at
   verbosity 3 of its own part of `intLogVerb`, rather than on `std::cout`
   when the environment variable `SFDCR_STATS` is set

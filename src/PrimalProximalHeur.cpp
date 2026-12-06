@@ -1770,7 +1770,7 @@ bool PrimalProximalHeur::consensus_recovery( double & cost )
   delete recovery;
   };
 
- const Index nt = std::min( Index( std::max( MaxThread , 0 ) ) + 1 , K );
+ const Index nt = std::min( Index( max_thread( MaxThread ) ) , K );
  std::atomic< Index > next( 0 );
  std::exception_ptr error;
  std::mutex error_mutex;
