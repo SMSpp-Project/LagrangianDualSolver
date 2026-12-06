@@ -2399,12 +2399,12 @@ FRowConstraint * constraint_with_index( Index i ) {
 /* If NNMult == true, the Lagrangian multipliers of inequality constraints
  * are all constructed as to be non-negative. This means that:
  *
- * - for a maximization original problem (f_max == true) a <= constraint
- *   is passed as it is in the Lagrangian term, while a >= need be changed
+ * - for a maximization original problem (f_max == true) a >= constraint
+ *   is passed as it is in the Lagrangian term, while a <= need be changed
  *   sign (both all the coefficients and the RHS/LHS)
  *
- * - for a minimization original problem (f_max == false) a >= constraint
- *   is passed as it is in the Lagrangian term, while a <= need be changed
+ * - for a minimization original problem (f_max == false) a <= constraint
+ *   is passed as it is in the Lagrangian term, while a >= need be changed
  *   sign (both all the coefficients and the RHS/LHS) */
 
  bool to_be_reversed( const FRowConstraint & con );
