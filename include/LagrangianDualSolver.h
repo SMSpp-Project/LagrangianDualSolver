@@ -44,6 +44,8 @@
 
 #include <atomic>
 
+#include <memory>
+
 #include <unordered_map>
 
 /*--------------------------------------------------------------------------*/
@@ -508,6 +510,9 @@ public:
 
   str_LDBlck_BSCfg ,  ///< filename of the BlockSolverConfig of the LD
 
+  str_LDSlv_EndDVCfg ,
+  ///< filename of the Configuration of the components grown at the end
+
   strLastLDSlvPar  ///< first allowed new int parameter for derived classes
                    /**< Convenience value for easily allow derived classes
 		    * to extend the set of string parameters. */
@@ -841,7 +846,26 @@ public:
   *   apply()-ed at the first compute() of the LagBFunction, a sub-Block that
   *   the inner Solver never computes (say, an "easy" component of a
   *   BundleSolver) gets no Solver, so these can be given to all the
-  *   sub-Block alike */
+  *   sub-Block alike
+  *
+  * - str_LDSlv_EndDVCfg [""]: the filename of a Configuration that, at the
+  *   end of each compute(), is passed to generate_dynamic_variables() of
+  *   the inner Block of every LagBFunction, which is the original sub-Block
+  *   when int_LDSlv_iBCopy == 0 and a copy of it otherwise. This lets a
+  *   component whose formulation grows while the Lagrangian Dual is solved
+  *   (say, an "easy" one of a BundleSolver) be grown once more and in a
+  *   different way when the dual is over, e.g., for a Solver of the
+  *   original Block that solves the grown formulation afterwards, without
+  *   making each master problem larger; what is generated is up to the
+  *   inner Block and its Configuration. The inner Block can use the
+  *   Lagrangian costs at the final multipliers and the solution of the
+  *   dual: each LagBFunction is computed once more at the multipliers that
+  *   get_var_solution() of the inner Solver gives, which leaves those costs
+  *   in the Objective of its inner Block until it is grown, and
+  *   get_dual_solution() of the inner Solver [see int_InnerS_WDualSCfg] is
+  *   called before it is. With the empty string, which is the default,
+  *   nothing is done; a file that does not exist or does not hold a
+  *   Configuration makes it throw std::invalid_argument */
 
  void set_par( idx_type par , std::string && value ) override;
 
@@ -1816,13 +1840,14 @@ public:
  
  [[nodiscard]] const std::string & get_dflt_str_par( idx_type par ) const
   override {
-  static const std::array< std::string , 6 > dflt_str_par = {
+  static const std::array< std::string , 7 > dflt_str_par = {
    "FakeCDASolver" ,  // str_LDSlv_ISName
    "" ,               // str_LDSlv_ISCfg
    "" ,               // str_LagBF_BCfg
    "" ,               // str_LagBF_BSCfg
    "" ,               // str_LDBlck_BCfg
-   ""                 // str_LDBlck_BSCfg
+   "" ,               // str_LDBlck_BSCfg
+   ""                 // str_LDSlv_EndDVCfg
    };
 
   if( ( par >= strLastParCDAS ) && ( par < strLastLDSlvPar ) )
@@ -1895,6 +1920,7 @@ public:
    case( str_LagBF_BSCfg ):  return( LagBF_BSCfg );
    case( str_LDBlck_BCfg ):  return( LDBlck_BCfg );
    case( str_LDBlck_BSCfg ): return( LDBlck_BSCfg );
+   case( str_LDSlv_EndDVCfg ): return( EndDVCfg );
    }
 
   return( InnerSolver->get_str_par( str_par_lds( par ) ) );
@@ -1970,7 +1996,8 @@ public:
    { "str_LagBF_BCfg"   , LagrangianDualSolver::str_LagBF_BCfg } ,
    { "str_LagBF_BSCfg"  , LagrangianDualSolver::str_LagBF_BSCfg } ,
    { "str_LDBlck_BCfg"  , LagrangianDualSolver::str_LDBlck_BCfg } ,
-   { "str_LDBlck_BSCfg" , LagrangianDualSolver::str_LDBlck_BSCfg }
+   { "str_LDBlck_BSCfg" , LagrangianDualSolver::str_LDBlck_BSCfg } ,
+   { "str_LDSlv_EndDVCfg" , LagrangianDualSolver::str_LDSlv_EndDVCfg }
    };
 
   const auto it = str_pars_map.find( name );
@@ -2042,9 +2069,10 @@ public:
 
  [[nodiscard]] const std::string & str_par_idx2str( idx_type idx )
   const override {
-  static const std::array< std::string , 6 > str_pars_str = {
+  static const std::array< std::string , 7 > str_pars_str = {
    "str_LDSlv_ISName" , "str_LDSlv_ISCfg" , "str_LagBF_BCfg" ,
-   "str_LagBF_BSCfg" , "str_LDBlck_BCfg" , "str_LDBlck_BSCfg" };
+   "str_LagBF_BSCfg" , "str_LDBlck_BCfg" , "str_LDBlck_BSCfg" ,
+   "str_LDSlv_EndDVCfg" };
 
   if( ( idx >= strLastParCDAS ) && ( idx < strLastLDSlvPar ) )
    return( str_pars_str[ idx - strLastParCDAS ] );
@@ -2244,6 +2272,15 @@ public:
    LagrDual->unregister_Solver( InnerSolver );
    }
   }
+
+/*--------------------------------------------------------------------------*/
+
+ /// grows the components as str_LDSlv_EndDVCfg says, if it says anything
+ /** Called right after the inner Solver has solved the Lagrangian Dual, by
+  * compute() and by whatever derived class solves it in its own way [see
+  * str_LDSlv_EndDVCfg in set_par( std::string )]. */
+
+ void grow_components_at_end( void );
 
 /*--------------------------------------------------------------------------*/
 
@@ -2466,6 +2503,17 @@ FRowConstraint * constraint_with_index( Index i ) {
  double variable_weight( const Variable * var , const Block * cblock ) const;
 
 /*--------------------------------------------------------------------------*/
+ /// the latent coefficients of a relaxed Constraint on a component
+ /** Fills \p lc with the latent coefficients of \p con on the component
+  * \p h [see Block::get_latent_coefficients()], which its Block gives,
+  * with the weight and the sign that split_constraint() gives to those of
+  * the Variable of the component; empty if \p con has none, or if it is
+  * infinitely loose or relaxed, i.e., if its Lagrangian term is empty. */
+
+ void latent_coefficients( const FRowConstraint & con , Index h ,
+                    std::vector< std::pair< Index , double > > & lc );
+
+/*--------------------------------------------------------------------------*/
 
  void set_PushCostToOwner( void );
 
@@ -2505,6 +2553,12 @@ FRowConstraint * constraint_with_index( Index i ) {
 
  std::string LDBlck_BSCfg;
  ///< the filename for the BlockSolverConfig of the LD
+
+ std::string EndDVCfg;
+ ///< the filename of the Configuration of the components grown at the end
+
+ std::unique_ptr< Configuration > f_EndDVCfg;
+ ///< the Configuration in EndDVCfg, if any
 
  std::vector< int > WBCfg;    ///< map between sub-Block and BlockConfig
 

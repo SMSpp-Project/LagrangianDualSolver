@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `dblPenaltyRecoveryFrac`, `strPenaltyRecoveryBSC` and
+  `strPenaltyRecoveryBCfg` of `PrimalProximalHeur`: after the Lagrangian
+  Dual, a restricted problem keeps free only the share
+  `dblPenaltyRecoveryFrac` of the binaries of smallest penalty at 1 [see
+  `Block::get_fixing_penalties()`], fixing the others, and is solved with
+  the BlockSolverConfig `strPenaltyRecoveryBSC`, on the Block itself or on a
+  copy of it that the BlockConfig `strPenaltyRecoveryBCfg` configures (e.g.,
+  with another formulation of the components), its solution being mapped
+  back
+
+- `LagrangianDualSolver` gives each `LagBFunction` the latent coefficients
+  of the relaxed Constraint [see `Block::get_latent_coefficients()`], with
+  the weight and sign of their splitting, also for a Constraint that has no
+  term in the sub-Block but has latent ones, both at the start and for the
+  rows added later
+
 - `test/makefile`, which builds `LagrangianDualSolver_unit_test`,
   `partial_solution_test`, `delta_cutoff_test` and `proximal_inplace_test`
   with `BundleSolver`

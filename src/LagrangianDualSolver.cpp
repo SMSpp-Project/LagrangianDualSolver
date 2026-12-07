@@ -492,6 +492,10 @@ void LagrangianDualSolver::set_Block( Block * block )
  std::vector< std::vector< v_coeff_pair > > LagTerms( NumVar );
  auto LTit = LagTerms.begin();
 
+ // the relaxed constraint of each multiplier, for its latent coefficients
+ std::vector< const FRowConstraint * > relcon;
+ relcon.reserve( NumVar );
+
  // scan all static FRowConstraints - - - - - - - - - - - - - - - - - - - - -
  {
   auto Lit = Ls->begin();
@@ -505,6 +509,7 @@ void LagrangianDualSolver::set_Block( Block * block )
 
    // record the type of the constraint its multiplier is made for
    v_row_kind.push_back( row_kind( con ) );
+   relcon.push_back( & con );
 
    // check the LHS/RHS
    auto lhs = con.get_lhs();
@@ -557,6 +562,7 @@ void LagrangianDualSolver::set_Block( Block * block )
 
    // record the type of the constraint its multiplier is made for
    v_row_kind.push_back( row_kind( con ) );
+   relcon.push_back( & con );
 
    // first write the dictionaries
    *( dc2iit++ ) = std::make_pair( &con , i++ );
@@ -618,18 +624,28 @@ void LagrangianDualSolver::set_Block( Block * block )
  // therefore expect that local-to-global lookup tables are monotonic.
 
  for( Index h = 0 ; h < f_nsb ; ++h ) {
+  // the latent coefficients of the relaxed constraints on the component,
+  // whose multipliers have a dual pair even if their Lagrangian term has no
+  // Variable [see LagBFunction::set_latent_terms()]
+  std::vector< std::vector< std::pair< Index , double > > > lat( NumVar );
+  bool anylat = false;
+  for( Index i = 0 ; i < NumVar ; ++i ) {
+   latent_coefficients( *relcon[ i ] , h , lat[ i ] );
+   anylat |= ! lat[ i ].empty();
+   }
+
   v_dual_pair dp;
   if( SparseLagPairs ) {
    // pre-count to reserve; cheap O(NumVar) scan
    Index nnz = 0;
    for( Index i = 0 ; i < NumVar ; ++i )
-    if( ! LagTerms[ i ][ h ].empty() )
+    if( ( ! LagTerms[ i ][ h ].empty() ) || ( ! lat[ i ].empty() ) )
      ++nnz;
    dp.reserve( nnz );
 
    Index i = 0;
    for( ; i < static_cons ; ++i ) {
-    if( LagTerms[ i ][ h ].empty() )
+    if( LagTerms[ i ][ h ].empty() && lat[ i ].empty() )
      continue;
     dp.emplace_back( & (*Ls)[ i ] ,
                      new LinearFunction( std::move( LagTerms[ i ][ h ] ) ) );
@@ -637,7 +653,7 @@ void LagrangianDualSolver::set_Block( Block * block )
 
    auto Lit = Ld->begin();
    for( ; i < NumVar ; ++i , ++Lit ) {
-    if( LagTerms[ i ][ h ].empty() )
+    if( LagTerms[ i ][ h ].empty() && lat[ i ].empty() )
      continue;
     dp.emplace_back( &( *Lit ) ,
                      new LinearFunction( std::move( LagTerms[ i ][ h ] ) ) );
@@ -668,6 +684,16 @@ void LagrangianDualSolver::set_Block( Block * block )
   // thus the method Block2Index()) is invoked above.
 
   v_LBF[ h ]->add_dual_pairs( std::move( dp ) );
+
+  if( anylat ) {
+   Index i = 0;
+   for( ; i < static_cons ; ++i )
+    if( ! lat[ i ].empty() )
+     v_LBF[ h ]->set_latent_terms( & (*Ls)[ i ] , std::move( lat[ i ] ) );
+   for( auto Lit = Ld->begin() ; i < NumVar ; ++i , ++Lit )
+    if( ! lat[ i ].empty() )
+     v_LBF[ h ]->set_latent_terms( &( *Lit ) , std::move( lat[ i ] ) );
+   }
   }
 
  // release the Block- - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -1002,6 +1028,19 @@ void LagrangianDualSolver::set_par( idx_type par , std::string && value )
   case( str_LDBlck_BSCfg ):
    LDBlck_BSCfg = value;
    break;
+  case( str_LDSlv_EndDVCfg ):
+   if( EndDVCfg != value ) {
+    std::unique_ptr< Configuration > c;
+    if( ! value.empty() ) {
+     c.reset( Configuration::deserialize( value ) );
+     if( ! c )
+      throw( std::invalid_argument( "LagrangianDualSolver::set_par: " +
+				    value + " holds no Configuration" ) );
+     }
+    EndDVCfg = std::move( value );
+    f_EndDVCfg = std::move( c );
+    }
+   break;
   default:
    InnerSolver->set_par( str_par_lds( par ) , std::move( value  ) );
   }
@@ -1208,6 +1247,8 @@ int LagrangianDualSolver::compute( bool changedvars )
  set_conditional_bound( true );
  auto res = InnerSolver->compute( changedvars );
 
+ grow_components_at_end();
+
  // if iBCopy == false, bring back the inner Block to its original objective
  // "like if nothing ever happened",
  if( ! iBCopy ) {
@@ -1237,6 +1278,30 @@ int LagrangianDualSolver::compute( bool changedvars )
 
 /*--------------------------------------------------------------------------*/
 /*---------------------- METHODS FOR READING RESULTS -----------------------*/
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::grow_components_at_end( void )
+{
+ if( ! f_EndDVCfg )
+  return;
+
+ // each component is evaluated at the final multipliers, so that the
+ // Objective of its inner Block has the Lagrangian costs, then the solution
+ // of the inner Solver is written in them, and the inner Block can use both
+ InnerSolver->get_var_solution();
+ for( auto lbf : v_LBF )
+  lbf->compute();
+ Configuration * dcfg = nullptr;
+ if( ( WDualSCfg >= 0 ) && ( WDualSCfg < int( v_Cfg.size() ) ) )
+  dcfg = v_Cfg[ WDualSCfg ];
+ InnerSolver->get_dual_solution( dcfg );
+ for( auto lbf : v_LBF ) {
+  lbf->get_inner_block()->generate_dynamic_variables( f_EndDVCfg.get() );
+  lbf->cleanup_inner_objective();
+  }
+
+ }  // end( LagrangianDualSolver::grow_components_at_end )
+
 /*--------------------------------------------------------------------------*/
 
 void LagrangianDualSolver::get_var_solution( Configuration * solc )
@@ -2091,6 +2156,43 @@ double LagrangianDualSolver::variable_weight( const Variable * var ,
 
 /*--------------------------------------------------------------------------*/
 
+void LagrangianDualSolver::latent_coefficients( const FRowConstraint & con ,
+                                                Index h ,
+                    std::vector< std::pair< Index , double > > & lc )
+{
+ lc.clear();
+ if( ( ( con.get_lhs() == -INFshift ) && ( con.get_rhs() == INFshift ) ) ||
+     con.is_relaxed() )
+  return;
+
+ auto cb = con.get_Block();
+ cb->get_latent_coefficients( & con , v_component[ h ] , lc );
+ if( lc.empty() )
+  return;
+
+ // the weight is that of a Variable of the component itself, which goes up
+ // to its father of before the decomposition [see variable_weight()]
+ std::vector< const Block * > up;
+ for( auto c = cb ; c ; c = c->get_f_Block() )
+  up.push_back( c );
+ double w = v_component[ h ]->get_variable_weight();
+ for( const Block * b = v_father[ h ] ; b &&
+       ( std::find( up.begin() , up.end() , b ) == up.end() ) ; ) {
+  w *= b->get_variable_weight();
+  const auto it = f_comp_index.find( b );
+  b = ( it != f_comp_index.end() ) ? v_father[ it->second ]
+                                   : b->get_f_Block();
+  }
+ if( NNMult && to_be_reversed( con ) )
+  w = - w;
+ if( w != 1 )
+  for( auto & el : lc )
+   el.second *= w;
+
+ }  // end( LagrangianDualSolver::latent_coefficients )
+
+/*--------------------------------------------------------------------------*/
+
 void LagrangianDualSolver::set_PushCostToOwner( void )
 {
  if( ! LagrDual )  // the LagrangianDualBlock has not been defined yet
@@ -2359,7 +2461,8 @@ double LagrangianDualSolver::box_bound( void )
  double value = 0;
  for( auto lbf : v_LBF ) {
   auto ib = lbf ? lbf->get_inner_block() : nullptr;
-  if( ! ib )
+  // a restriction of the component bounds that alone
+  if( ( ! ib ) || lbf->has_latent_entities() )
    return( none );
   ib->register_Solver( f_box );
   f_box->compute();
@@ -2794,9 +2897,20 @@ void LagrangianDualSolver::process_outstanding_Modification( void )
     if( ! chnls[ h ] )
      chnls[ h ] = LagrDual->get_nested_Block( h )->open_channel();
 
-    if( const auto lfh = lagrangian_term( h , pos ) )
-     lfh->add_variables( std::move( split[ h ] ) ,
-			 Observer::make_par( eModBlck , chnls[ h ] ) );
+    if( const auto lfh = lagrangian_term( h , pos ) ) {
+     // a Variable may be in the term already, the LagBFunction having moved
+     // there a latent coefficient of its own while the component was held
+     // [see LagBFunction::latent_to_terms()]
+     auto & sh = split[ h ];
+     sh.erase( std::remove_if( sh.begin() , sh.end() ,
+                               [ lfh ]( const auto & el ) {
+                                return( lfh->is_active( el.first ) <
+                                        lfh->get_num_active_var() ); } ) ,
+               sh.end() );
+     if( ! sh.empty() )
+      lfh->add_variables( std::move( sh ) ,
+                          Observer::make_par( eModBlck , chnls[ h ] ) );
+     }
     else  // the first ColVariable of this sub-Block in the constraint
      v_LBF[ h ]->add_dual_pairs( v_dual_pair( { dual_pair(
 				  multiplier( pos ) ,
@@ -3232,12 +3346,21 @@ void LagrangianDualSolver::process_outstanding_Modification( void )
   // each LagBFunction is preserved across this incremental add.
 
   for( Index h = 0 ; h < f_nsb ; ++h ) {
+   // the latent coefficients of the new rows on the component, as in
+   // set_Block()
+   std::vector< std::vector< std::pair< Index , double > > > lat( NAddd );
+   {
+    Index i = 0;
+    for( auto el : Addd )
+     latent_coefficients( *el , h , lat[ i++ ] );
+    }
+
    Lit = NLDLit;
    v_dual_pair dp;
    if( SparseLagPairs ) {
     dp.reserve( NAddd );
     for( Index i = 0 ; i < NAddd ; ++i , ++Lit ) {
-     if( LagTerms[ i ][ h ].empty() )
+     if( LagTerms[ i ][ h ].empty() && lat[ i ].empty() )
       continue;
      dp.emplace_back( &( *Lit ) ,
                       new LinearFunction( std::move( LagTerms[ i ][ h ] ) ) );
@@ -3256,6 +3379,11 @@ void LagrangianDualSolver::process_outstanding_Modification( void )
    // observes it has to see them together [cf. the removal branch, and the
    // branch that adds a Variable to a constraint that is already there]
    v_LBF[ h ]->add_dual_pairs( std::move( dp ) , mp );
+
+   Lit = NLDLit;
+   for( Index i = 0 ; i < NAddd ; ++i , ++Lit )
+    if( ! lat[ i ].empty() )
+     v_LBF[ h ]->set_latent_terms( &( *Lit ) , std::move( lat[ i ] ) );
    }
 
   LagrDual->close_channel( chnl );  // close the channel
