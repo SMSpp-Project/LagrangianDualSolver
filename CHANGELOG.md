@@ -95,6 +95,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- with the `makefile`, `PrimalProximalHeur` finds its default
+  `RecoveryCfg.txt` in the source tree from whatever directory the program
+  runs in, and not only from the one it was compiled from
+
 - `PrimalProximalHeur` on the sub-Block themselves (`int_LDSlv_iBCopy` 0)
   no longer leaves wrong costs to the other Solver of the Block: the
   Modification of its proximal term, written over the Lagrangian costs that

@@ -70,9 +70,12 @@ $(LgDSLVSDR)/obj/LagrangianDualSolver.o: \
 	$(CC) -c $(LgDSLVSDR)/src/LagrangianDualSolver.cpp -o $@ \
 	$(LgDSLVINC) $(SMS++INC) $(SW)
 
+# PrimalProximalHeur.cpp is given by its absolute path, since the __FILE__
+# it is compiled with is where it looks for RecoveryCfg.txt last, from
+# whatever directory the program runs in
 $(LgDSLVSDR)/obj/PrimalProximalHeur.o: \
 	$(LgDSLVSDR)/src/PrimalProximalHeur.cpp $(LgDSLVH) $(SMS++OBJ)
-	$(CC) -c $(LgDSLVSDR)/src/PrimalProximalHeur.cpp -o $@ \
+	$(CC) -c $(abspath $(LgDSLVSDR)/src/PrimalProximalHeur.cpp) -o $@ \
 	$(LgDSLVINC) $(SMS++INC) $(MILPSINC) $(SW)
 
 $(LgDSLVSDR)/obj/LagrangianDualRelaxationSolver.o: \
