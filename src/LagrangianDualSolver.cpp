@@ -42,6 +42,10 @@
 
 #include <algorithm>
 
+#include <chrono>
+
+#include <fstream>
+
 #include <memory>
 
 #include <unordered_map>
@@ -957,10 +961,16 @@ void LagrangianDualSolver::set_par( idx_type par , int value )
   case( intRowScaling ):
    if( LagrDual )
     throw( std::logic_error( "changing RowScaling with registered Block" ) );
-   if( ( value < 0 ) || ( value > 3 ) )
+   if( ( value < 0 ) || ( value > 6 ) )
     throw( std::invalid_argument( "LagrangianDualSolver::set_par: "
-				  "intRowScaling must be in 0 ... 3" ) );
+				  "intRowScaling must be in 0 ... 6" ) );
    RowScaling = value;
+   break;
+  case( intRowScalingIter ):
+   if( value < 0 )
+    throw( std::invalid_argument( "LagrangianDualSolver::set_par: "
+				  "intRowScalingIter must be >= 0" ) );
+   RowScalingIter = value;
    break;
   default:
    InnerSolver->set_par(  int_par_lds( par ) , value );
@@ -1018,6 +1028,9 @@ void LagrangianDualSolver::set_par( idx_type par , std::string && value )
    break;
   case( str_LDBlck_BSCfg ):
    LDBlck_BSCfg = value;
+   break;
+  case( strRowScaleFile ):
+   RowScaleFile = value;
    break;
   default:
    InnerSolver->set_par( str_par_lds( par ) , std::move( value  ) );
@@ -1223,7 +1236,79 @@ int LagrangianDualSolver::compute( bool changedvars )
  ComponentUnlock unlocked( *this );  // for the LagBFunction to lock them
 
  set_conditional_bound( true );
- auto res = InnerSolver->compute( changedvars );
+
+ // the dual scaling: every intRowScalingIter iterations the candidate
+ // factors are computed from the current multipliers, and they replace the
+ // current ones, the inner Solver starting anew, when they changed by less
+ // than 10% since the previous check and some of them is at least twice
+ // or half the current one; the checks go on until 3 scalings, since
+ // early multipliers that barely moved say nothing yet
+ int res = kUnEval;
+ if( ( ( RowScaling == 4 ) || ( RowScaling == 5 ) ) && ( ! f_rescaled ) &&
+     ( RowScalingIter > 0 ) ) {
+  // the limits on the iterations and on the time are those of the whole
+  // solution, the checks splitting it in many calls of the inner Solver
+  const auto maxit = InnerSolver->get_int_par( intMaxIter );
+  const auto maxtime = InnerSolver->get_dbl_par( dblMaxTime );
+  const auto start = std::chrono::steady_clock::now();
+  const auto time_left = [ & ]() {
+   const std::chrono::duration< double > el =
+    std::chrono::steady_clock::now() - start;
+   return( std::max( maxtime - el.count() , 0.0 ) );
+   };
+  const auto spread = []( const std::vector< double > & a ,
+			  const std::vector< double > & b ) {
+   double m = 0;
+   for( Index i = 0 ; i < a.size() ; ++i )
+    m = std::max( m , std::abs( std::log( a[ i ] / b[ i ] ) ) );
+   return( m );
+   };
+  std::vector< double > prev;
+  int done = 0;
+  int nscal = 0;
+  while( true ) {
+   const int chunk = std::min( RowScalingIter , maxit - done );
+   if( chunk <= 0 )
+    break;
+   InnerSolver->set_par( intMaxIter , chunk );
+   InnerSolver->set_par( dblMaxTime , time_left() );
+   res = InnerSolver->compute( changedvars );
+   changedvars = false;
+   done += chunk;
+   if( res != kStopIter )
+    break;
+   InnerSolver->get_var_solution();  // the multipliers where it stopped
+   auto cand = dual_row_scales();
+   const bool stable = ( ! prev.empty() ) &&
+                       ( spread( cand , prev ) < std::log( 1.1 ) );
+   const bool worth = spread( cand , v_row_scale ) > std::log( 2.0 );
+   if( stable && worth ) {
+    unregister_inner_Solver();
+    apply_row_scales( cand );
+    register_inner_Solver();
+    changedvars = true;
+    prev.clear();
+    if( ++nscal >= 3 )
+     break;
+    }
+   else
+    prev = std::move( cand );
+   }
+  f_rescaled = true;
+  if( ( res == kStopIter ) && ( done < maxit ) ) {
+   InnerSolver->set_par( intMaxIter , maxit - done );
+   InnerSolver->set_par( dblMaxTime , time_left() );
+   res = InnerSolver->compute( changedvars );
+   }
+  InnerSolver->set_par( intMaxIter , maxit );
+  InnerSolver->set_par( dblMaxTime , maxtime );
+  }
+
+ if( res == kUnEval )
+  res = InnerSolver->compute( changedvars );
+
+ if( ( RowScaling == 6 ) && ( ! f_row_file ) && ( ! RowScaleFile.empty() ) )
+  write_row_duals();
 
  // if iBCopy == false, bring back the inner Block to its original objective
  // "like if nothing ever happened",
@@ -1851,19 +1936,28 @@ void LagrangianDualSolver::compute_row_scales( void )
   return;
 
  // the relaxed constraints, in the order of the multipliers
+ // and the group of constraints of each
  std::vector< const FRowConstraint * > rows;
  rows.reserve( NumVar );
- const auto take = [ & rows ]( FRowConstraint & con ) {
+ v_row_family.clear();
+ v_row_family.reserve( NumVar );
+ Index family = 0;
+ const auto take = [ & rows , & family , this ]( FRowConstraint & con ) {
   rows.push_back( & con );
+  v_row_family.push_back( family );
   };
  for( auto rb : v_relaxed )
   for( const auto & group : rb->get_static_constraint_groups() )
-   if( group )
+   if( group ) {
     group->for_each_as< FRowConstraint >( take );
+    ++family;
+    }
  for( auto rb : v_relaxed )
   for( const auto & group : rb->get_dynamic_constraint_groups() )
-   if( group )
+   if( group ) {
     group->for_each_as< FRowConstraint >( take );
+    ++family;
+    }
  if( rows.size() != NumVar )
   throw( std::logic_error( "LagrangianDualSolver::compute_row_scales: the "
 			   "relaxed constraints are not as many as the "
@@ -1879,9 +1973,13 @@ void LagrangianDualSolver::compute_row_scales( void )
   return( dynamic_cast< const LinearFunction * >( con.get_function() ) );
   };
 
+ // 2 and 3 are done there; 4, 5 and 6 take the ranges, 4 and 6 then the
+ // factors of 1, which 6 replaces with those of the duals of
+ // strRowScaleFile, if any, while 5 starts from no scaling
  if( RowScaling >= 2 ) {
   curvature_row_scales( rows , linear );
-  return;
+  if( ( RowScaling != 4 ) && ( RowScaling != 6 ) )
+   return;
   }
 
  // the finite side of a row of larger absolute value
@@ -1982,6 +2080,10 @@ void LagrangianDualSolver::compute_row_scales( void )
   if( best[ g ] > 0 )
    v_row_scale[ i ] = best[ g ];
   }
+
+ if( RowScaling == 6 )
+  file_row_scales();
+
  }  // end( LagrangianDualSolver::compute_row_scales )
 
 /*--------------------------------------------------------------------------*/
@@ -2095,6 +2197,7 @@ void LagrangianDualSolver::curvature_row_scales(
  // breakpoints c_j / a_ij; s_i = sqrt( t_i / R_i ) with 2 and 1 / R_i with
  // 3, a row with no finite range or no spread being left out
  std::vector< double > s( rows.size() , 0 );
+ v_row_range.assign( rows.size() , 0 );
  for( Index i = 0 ; i < rows.size() ; ++i ) {
   const auto lf = linear( *rows[ i ] );
   if( ! lf )
@@ -2114,6 +2217,9 @@ void LagrangianDualSolver::curvature_row_scales(
    }
   if( R <= 0 )
    continue;
+  v_row_range[ i ] = R;
+  if( RowScaling >= 4 )
+   continue;
   if( RowScaling == 3 ) {
    s[ i ] = 1 / R;
    continue;
@@ -2124,6 +2230,9 @@ void LagrangianDualSolver::curvature_row_scales(
   if( t > 0 )
    s[ i ] = std::sqrt( t / R );
   }
+
+ if( RowScaling >= 4 )
+  return;
 
  // normalized to geometric mean 1, the rows left out having 1
  double lg = 0;
@@ -2518,6 +2627,10 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
  v_father.clear();
  v_row_kind.clear();
  v_row_scale.clear();
+ v_row_range.clear();
+ v_row_family.clear();
+ f_row_file = false;
+ f_rescaled = false;
 
  }  // end( LagrangianDualSolver::cleanup_LagrDual )
 
@@ -3304,10 +3417,18 @@ void LagrangianDualSolver::process_outstanding_Modification( void )
      ++git;
     else {
      v_row_scale[ w ] = v_row_scale[ r ];
+     if( r < v_row_range.size() ) {
+      v_row_range[ w ] = v_row_range[ r ];
+      v_row_family[ w ] = v_row_family[ r ];
+      }
      v_row_kind[ w++ ] = v_row_kind[ r ];
      }
    v_row_kind.resize( w );
    v_row_scale.resize( w );
+   if( w < v_row_range.size() ) {
+    v_row_range.resize( w );
+    v_row_family.resize( w );
+    }
    }
 
   // open a channel where to bunch all the removal Modifications
@@ -3506,6 +3627,10 @@ void LagrangianDualSolver::process_outstanding_Modification( void )
    const Index pos = v_row_kind.size();
    v_row_kind.push_back( row_kind( *el ) );
    v_row_scale.push_back( 1 );
+   if( ! v_row_range.empty() ) {
+    v_row_range.push_back( 0 );
+    v_row_family.push_back( Inf< Index >() );
+    }
 
    // check the LHS/RHS
    auto lhs = el->get_lhs();
@@ -3588,6 +3713,236 @@ void LagrangianDualSolver::process_outstanding_Modification( void )
  // and now, finally, all is done- - - - - - - - - - - - - - - - - - - - - - -
   
  }  // end( LagrangianDualSolver::process_outstanding_Modification )
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< ColVariable * > LagrangianDualSolver::multipliers( void )
+{
+ // the static ones first and then the dynamic ones [see
+ // process_outstanding_Modification()]
+ std::vector< ColVariable * > mult;
+ mult.reserve( NumVar );
+ if( static_cons ) {
+  auto & Ls = *LagrDual->get_static_variable_v< ColVariable >( "Lambda_s" );
+  for( Index i = 0 ; i < static_cons ; ++i )
+   mult.push_back( & Ls[ i ] );
+  }
+ if( auto Ld = LagrDual->get_dynamic_variable< ColVariable >( "Lambda_d" ) )
+  for( auto & lambda : *Ld )
+   mult.push_back( & lambda );
+ return( mult );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< double > LagrangianDualSolver::dual_row_scales( void )
+{
+ std::vector< double > na( v_row_scale );
+ if( v_row_range.size() != NumVar )
+  return( na );
+
+ const auto mult = multipliers();
+
+ // the average of the estimates |d_i| = |alpha_i lambda_i| in each group
+ // of constraints, over the rows with a range
+ const auto in_family = [ this ]( Index i ) {
+  return( ( v_row_range[ i ] > 0 ) &&
+	  ( v_row_family[ i ] < Inf< Index >() ) );
+  };
+ Index nf = 0;
+ for( Index i = 0 ; i < NumVar ; ++i )
+  if( in_family( i ) )
+   nf = std::max( nf , v_row_family[ i ] + 1 );
+ std::vector< double > avg( nf , 0 );
+ std::vector< Index > cnt( nf , 0 );
+ for( Index i = 0 ; i < NumVar ; ++i )
+  if( in_family( i ) ) {
+   avg[ v_row_family[ i ] ] +=
+    std::abs( v_row_scale[ i ] * mult[ i ]->get_value() );
+   ++cnt[ v_row_family[ i ] ];
+   }
+ for( Index f = 0 ; f < nf ; ++f )
+  if( cnt[ f ] )
+   avg[ f ] /= cnt[ f ];
+
+ // the new factors sqrt( ( |d_i| + avg_F ) / R_i ), normalized to the
+ // geometric mean that the factors of the same rows have
+ std::vector< bool > chg( NumVar , false );
+ double lgo = 0;
+ double lgn = 0;
+ Index n = 0;
+ for( Index i = 0 ; i < NumVar ; ++i ) {
+  if( ( ! in_family( i ) ) || ( avg[ v_row_family[ i ] ] <= 0 ) )
+   continue;
+  const double d = std::abs( v_row_scale[ i ] * mult[ i ]->get_value() );
+  na[ i ] = std::sqrt( ( d + avg[ v_row_family[ i ] ] ) / v_row_range[ i ] );
+  chg[ i ] = true;
+  lgo += std::log( v_row_scale[ i ] );
+  lgn += std::log( na[ i ] );
+  ++n;
+  }
+ if( n ) {
+  const double nrm = std::exp( ( lgo - lgn ) / n );
+  for( Index i = 0 ; i < NumVar ; ++i )
+   if( chg[ i ] )
+    na[ i ] *= nrm;
+  }
+ return( na );
+
+ }  // end( LagrangianDualSolver::dual_row_scales )
+
+/*--------------------------------------------------------------------------*/
+
+bool LagrangianDualSolver::file_row_scales( void )
+{
+ std::ifstream in( RowScaleFile );
+ if( ! in )
+  return( false );
+
+ Index n = 0;
+ if( ( ! ( in >> n ) ) || ( n != v_row_scale.size() ) ||
+     ( v_row_range.size() != n ) )
+  throw( std::invalid_argument( "LagrangianDualSolver::file_row_scales: "
+				"the file has not the duals of all the "
+				"relaxed constraints" ) );
+ std::vector< double > d( n );
+ for( auto & di : d ) {
+  if( ! ( in >> di ) )
+   throw( std::invalid_argument( "LagrangianDualSolver::file_row_scales: "
+				 "the file has too few duals" ) );
+  di = std::abs( di );
+  }
+
+ // the average of the |d_i| in each group of constraints, which stands
+ // for the duals that are zero
+ const auto in_family = [ this ]( Index i ) {
+  return( ( v_row_range[ i ] > 0 ) &&
+	  ( v_row_family[ i ] < Inf< Index >() ) );
+  };
+ Index nf = 0;
+ for( Index i = 0 ; i < n ; ++i )
+  if( in_family( i ) )
+   nf = std::max( nf , v_row_family[ i ] + 1 );
+ std::vector< double > avg( nf , 0 );
+ std::vector< Index > cnt( nf , 0 );
+ for( Index i = 0 ; i < n ; ++i )
+  if( in_family( i ) ) {
+   avg[ v_row_family[ i ] ] += d[ i ];
+   ++cnt[ v_row_family[ i ] ];
+   }
+ for( Index f = 0 ; f < nf ; ++f )
+  if( cnt[ f ] )
+   avg[ f ] /= cnt[ f ];
+
+ // the factors sqrt( d_i / R_i ), normalized to the geometric mean that
+ // the factors of 1 have on the same rows, the others keeping theirs:
+ // only the shape of the factors changes, not their overall size, to
+ // which the parameters of the inner Solver (say, t) are tuned
+ std::vector< double > s( n , 0 );
+ double lg = 0;
+ double lgo = 0;
+ Index m = 0;
+ for( Index i = 0 ; i < n ; ++i ) {
+  if( ! in_family( i ) )
+   continue;
+  const double di = d[ i ] > 0 ? d[ i ] : avg[ v_row_family[ i ] ];
+  if( di <= 0 )
+   continue;
+  s[ i ] = std::sqrt( di / v_row_range[ i ] );
+  lg += std::log( s[ i ] );
+  lgo += std::log( v_row_scale[ i ] );
+  ++m;
+  }
+ if( m ) {
+  const double nrm = std::exp( ( lgo - lg ) / m );
+  for( Index i = 0 ; i < n ; ++i )
+   if( s[ i ] > 0 )
+    v_row_scale[ i ] = s[ i ] * nrm;
+  }
+
+ f_row_file = true;
+ return( true );
+
+ }  // end( LagrangianDualSolver::file_row_scales )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::write_row_duals( void )
+{
+ InnerSolver->get_var_solution();
+ const auto mult = multipliers();
+
+ std::ofstream out( RowScaleFile );
+ if( ! out )
+  throw( std::runtime_error( "LagrangianDualSolver::write_row_duals: "
+			     "cannot write " + RowScaleFile ) );
+ out.precision( 17 );
+ out << NumVar << std::endl;
+ for( Index i = 0 ; i < NumVar ; ++i )
+  out << v_row_scale[ i ] * mult[ i ]->get_value() << std::endl;
+
+ }  // end( LagrangianDualSolver::write_row_duals )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::apply_row_scales( const std::vector< double > & na )
+{
+ const auto mult = multipliers();
+
+ // the ratio of the new factor to the old one
+ std::vector< double > ratio( NumVar , 1 );
+ for( Index i = 0 ; i < NumVar ; ++i )
+  ratio[ i ] = na[ i ] / v_row_scale[ i ];
+
+ // the Lagrangian terms, those of a component in one channel
+ for( Index h = 0 ; h < f_nsb ; ++h ) {
+  if( ! v_LBF[ h ] )
+   continue;
+
+  const auto chnl = LagrDual->get_nested_Block( h )->open_channel();
+  const auto mp = Observer::make_par( eModBlck , chnl );
+
+  for( Index pos = 0 ; pos < NumVar ; ++pos ) {
+   if( ratio[ pos ] == 1 )
+    continue;
+   const auto i = SparseLagPairs ? v_LBF[ h ]->is_active( mult[ pos ] )
+                                 : pos;
+   if( i == Inf< Index >() )
+    continue;
+   auto lfh = static_cast< p_LF >( v_LBF[ h ]->get_Lagrangian_term( i ) );
+   if( ( ! lfh ) || ( ! lfh->get_num_active_var() ) )
+    continue;
+
+   LinearFunction::Vec_FunctionValue coeff( lfh->get_num_active_var() );
+   for( Index k = 0 ; k < coeff.size() ; ++k )
+    coeff[ k ] = lfh->get_coefficient( k ) * ratio[ pos ];
+   lfh->modify_coefficients( std::move( coeff ) ,
+                             Range( 0 , lfh->get_num_active_var() ) , mp );
+   }
+
+  LagrDual->get_nested_Block( h )->close_channel( chnl );
+  }
+
+ // the Objective of the Lagrangian Dual and the multipliers
+ auto obj = static_cast< p_LF >( static_cast< p_FRO >(
+				   LagrDual->get_objective() )->get_function() );
+ LinearFunction::Vec_FunctionValue ocoef;
+ Subset onms;
+ for( Index pos = 0 ; pos < NumVar ; ++pos ) {
+  if( ratio[ pos ] == 1 )
+   continue;
+  if( const auto j = obj->is_active( mult[ pos ] ) ;
+      j < obj->get_num_active_var() ) {
+   ocoef.push_back( obj->get_coefficient( j ) * ratio[ pos ] );
+   onms.push_back( j );
+   }
+  mult[ pos ]->set_value( mult[ pos ]->get_value() / ratio[ pos ] );
+  v_row_scale[ pos ] = na[ pos ];
+  }
+ if( ! onms.empty() )
+  obj->modify_coefficients( std::move( ocoef ) , std::move( onms ) , false );
+
+ }  // end( LagrangianDualSolver::apply_row_scales )
 
 /*--------------------------------------------------------------------------*/
 

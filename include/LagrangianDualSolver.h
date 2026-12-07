@@ -517,8 +517,52 @@ public:
   * constraint whose \f$ R_i \f$ or \f$ t_i \f$ is zero, or that is not
   * linear, has \f$ \alpha_i = 1 \f$.
   *
+  * - 4: dual scaling. The factors start as those of 1; every
+  *   intRowScalingIter iterations of the inner Solver, with
+  *   \f$ d_i = \alpha_i \lambda_i \f$ the current estimate of the dual of
+  *   row i and \f$ \bar{d}_F \f$ the average of the \f$ |d_i| \f$ over
+  *   the rows of its group of constraints F, the candidate factors
+  *   \f$ \alpha'_i = \sqrt{ ( |d_i| + \bar{d}_F ) / R_i } \f$ are computed,
+  *   with \f$ R_i \f$ as in 2, normalized to keep the geometric mean of
+  *   the current ones. They replace the current factors, and the inner
+  *   Solver starts anew on the scaled dual, when they are stable (none
+  *   changed by more than 10% since the previous check) and worth it (some
+  *   is at least twice or half the current factor); the checks end
+  *   after 3 scalings, or when the inner Solver stops. The factors
+  *   minimize over \f$ \alpha \f$ the product
+  *   \f$ \sum_i ( d^*_i / \alpha_i )^2 \sum_i ( \alpha_i R_i )^2 \f$ of
+  *   the squared distance of the optimal multipliers from the origin and
+  *   the squared norm of the subgradients, on which the complexity of the
+  *   methods of the bundle family depends, \f$ d^*_i \f$ being estimated
+  *   by \f$ d_i \f$ smoothed within F, so that a row whose current dual
+  *   is zero keeps a nonzero factor. A row with \f$ R_i = 0 \f$, or in a
+  *   group whose estimates are all zero, keeps its factor.
+  *
+  * - 5: the dual scaling of 4, starting from no scaling instead of the
+  *   factors of 1.
+  *
+  * - 6: scaling from given multipliers. If strRowScaleFile names a file
+  *   that can be read, it holds the number of relaxed constraints and then
+  *   a dual \f$ d^*_i \f$ for each, in the order of the multipliers, and
+  *   \f$ \alpha_i = \sqrt{ \hat{d}_i / R_i } \f$, with \f$ R_i \f$ as
+  *   in 2, \f$ \hat{d}_i = |d^*_i| \f$ and \f$ \hat{d}_i \f$ the
+  *   average of the \f$ |d^*_h| \f$ over the group of constraints of row
+  *   i when \f$ d^*_i = 0 \f$, normalized to the geometric mean that the
+  *   factors of 1 have on the same rows; these are the factors of 4 with
+  *   the estimate replaced by the given duals.
+  *   Otherwise the factors are those of 1, and at the end of compute() the
+  *   duals \f$ \alpha_i \lambda_i \f$ that the inner Solver has found
+  *   are written to strRowScaleFile (if it is not empty), for a later
+  *   solution to read.
+  *
   * The factors are computed in set_Block(), and a relaxed constraint added
   * later has \f$ \alpha_i = 1 \f$. Default 0. */
+
+ intRowScalingIter ,
+ ///< iterations of the inner Solver between the checks of the scaling
+ /**< With intRowScaling 4, the number of iterations of the inner Solver
+  * between two checks of the dual scaling [see intRowScaling]; 0 means
+  * no check, i.e., the factors of 1. Default 50. */
 
  intLastLDSlvPar   ///< first allowed new int parameter for derived classes
                    /**< Convenience value for easily allow derived classes
@@ -562,6 +606,8 @@ public:
   str_LDBlck_BCfg ,   ///< filename of the BlockConfig of the LD
 
   str_LDBlck_BSCfg ,  ///< filename of the BlockSolverConfig of the LD
+
+  strRowScaleFile ,   ///< file of the duals of intRowScaling 6
 
   strLastLDSlvPar  ///< first allowed new int parameter for derived classes
                    /**< Convenience value for easily allow derived classes
@@ -654,6 +700,7 @@ public:
   SparseLagPairs  = get_dflt_int_par( intSparseLagPairs );
   Recursive       = get_dflt_int_par( intRecursive );
   RowScaling      = get_dflt_int_par( intRowScaling );
+  RowScalingIter  = get_dflt_int_par( intRowScalingIter );
   ISName          = get_dflt_str_par( str_LDSlv_ISName );
   // all the other string parameters are empty by default, which corresponds
   // to f_BCfg == f_BSCfg == f_DBCfg == f_DBSCfg == nullptr
@@ -897,7 +944,12 @@ public:
   *   apply()-ed at the first compute() of the LagBFunction, a sub-Block that
   *   the inner Solver never computes (say, an "easy" component of a
   *   BundleSolver) gets no Solver, so these can be given to all the
-  *   sub-Block alike */
+  *   sub-Block alike
+  *
+  * - strRowScaleFile [""]: with intRowScaling 6, the file from which the
+  *   duals of the relaxed constraints are read, or to which they are
+  *   written at the end of compute() if it cannot be read [see
+  *   intRowScaling]. */
 
  void set_par( idx_type par , std::string && value ) override;
 
@@ -1855,6 +1907,7 @@ public:
         //                   to dense and unlocks DoEasy=1 in LDS)
     0 , // intRecursive (default off: the children are the components)
     0 , // intRowScaling (default off: no scaling)
+   50 , // intRowScalingIter
    };
 
   if( ( par >= intLastParCDAS ) && ( par < intLastLDSlvPar ) )
@@ -1873,13 +1926,14 @@ public:
  
  [[nodiscard]] const std::string & get_dflt_str_par( idx_type par ) const
   override {
-  static const std::array< std::string , 6 > dflt_str_par = {
+  static const std::array< std::string , 7 > dflt_str_par = {
    "FakeCDASolver" ,  // str_LDSlv_ISName
    "" ,               // str_LDSlv_ISCfg
    "" ,               // str_LagBF_BCfg
    "" ,               // str_LagBF_BSCfg
    "" ,               // str_LDBlck_BCfg
-   ""                 // str_LDBlck_BSCfg
+   "" ,               // str_LDBlck_BSCfg
+   ""                 // strRowScaleFile
    };
 
   if( ( par >= strLastParCDAS ) && ( par < strLastLDSlvPar ) )
@@ -1931,6 +1985,7 @@ public:
    case( intSparseLagPairs ):    return( SparseLagPairs );
    case( intRecursive ):         return( Recursive );
    case( intRowScaling ):        return( RowScaling );
+   case( intRowScalingIter ):    return( RowScalingIter );
    }
 
   return( InnerSolver->get_int_par( int_par_lds( par ) ) );
@@ -1953,6 +2008,7 @@ public:
    case( str_LagBF_BSCfg ):  return( LagBF_BSCfg );
    case( str_LDBlck_BCfg ):  return( LDBlck_BCfg );
    case( str_LDBlck_BSCfg ): return( LDBlck_BSCfg );
+   case( strRowScaleFile ):  return( RowScaleFile );
    }
 
   return( InnerSolver->get_str_par( str_par_lds( par ) ) );
@@ -2002,7 +2058,8 @@ public:
    { "intPushCostToOwner"   , intPushCostToOwner } ,
    { "intSparseLagPairs"    , intSparseLagPairs } ,
    { "intRecursive"         , intRecursive } ,
-   { "intRowScaling"        , intRowScaling }
+   { "intRowScaling"        , intRowScaling } ,
+   { "intRowScalingIter"    , intRowScalingIter }
    };
 
   const auto it = int_pars_map.find( name );
@@ -2029,7 +2086,8 @@ public:
    { "str_LagBF_BCfg"   , LagrangianDualSolver::str_LagBF_BCfg } ,
    { "str_LagBF_BSCfg"  , LagrangianDualSolver::str_LagBF_BSCfg } ,
    { "str_LDBlck_BCfg"  , LagrangianDualSolver::str_LDBlck_BCfg } ,
-   { "str_LDBlck_BSCfg" , LagrangianDualSolver::str_LDBlck_BSCfg }
+   { "str_LDBlck_BSCfg" , LagrangianDualSolver::str_LDBlck_BSCfg } ,
+   { "strRowScaleFile"  , LagrangianDualSolver::strRowScaleFile }
    };
 
   const auto it = str_pars_map.find( name );
@@ -2079,10 +2137,10 @@ public:
 
  [[nodiscard]] const std::string & int_par_idx2str( idx_type idx )
   const override {
-  static const std::array< std::string , 8 > int_pars_str = {
+  static const std::array< std::string , 9 > int_pars_str = {
    "int_LDSlv_iBCopy" , "int_LDSlv_NNMult" , "int_InnerS_WVarSCfg" ,
    "int_InnerS_WDualSCfg" , "intPushCostToOwner" , "intSparseLagPairs" ,
-   "intRecursive" , "intRowScaling" };
+   "intRecursive" , "intRowScaling" , "intRowScalingIter" };
 
   if( ( idx >= intLastParCDAS ) && ( idx < intLastLDSlvPar ) )
    return( int_pars_str[ idx - intLastParCDAS ] );
@@ -2101,9 +2159,10 @@ public:
 
  [[nodiscard]] const std::string & str_par_idx2str( idx_type idx )
   const override {
-  static const std::array< std::string , 6 > str_pars_str = {
+  static const std::array< std::string , 7 > str_pars_str = {
    "str_LDSlv_ISName" , "str_LDSlv_ISCfg" , "str_LagBF_BCfg" ,
-   "str_LagBF_BSCfg" , "str_LDBlck_BCfg" , "str_LDBlck_BSCfg" };
+   "str_LagBF_BSCfg" , "str_LDBlck_BCfg" , "str_LDBlck_BSCfg" ,
+   "strRowScaleFile" };
 
   if( ( idx >= strLastParCDAS ) && ( idx < strLastLDSlvPar ) )
    return( str_pars_str[ idx - strLastParCDAS ] );
@@ -2494,8 +2553,43 @@ FRowConstraint * constraint_with_index( Index i ) {
  void compute_row_scales( void );
 
 /*--------------------------------------------------------------------------*/
-/* The part of compute_row_scales() for intRowScaling 2 and 3: rows are the
- * relaxed constraints in the order of the multipliers, linear( con ) their
+/* The Lagrangian variables, the static ones first and then the dynamic
+ * ones, in the order of the multipliers. */
+
+ std::vector< ColVariable * > multipliers( void );
+
+/*--------------------------------------------------------------------------*/
+/* The factors of the dual scaling of intRowScaling 4, computed from the
+ * current multipliers [see intRowScaling]; the rows that it leaves out
+ * keep their current factor. */
+
+ std::vector< double > dual_row_scales( void );
+
+/*--------------------------------------------------------------------------*/
+/* The factors of intRowScaling 6 from the duals in strRowScaleFile, which
+ * replace those of intRowScaling 1; false if the file cannot be read, the
+ * factors being left as they are. */
+
+ bool file_row_scales( void );
+
+/*--------------------------------------------------------------------------*/
+/* Writes to strRowScaleFile the duals alpha_i lambda_i of the relaxed
+ * constraints at the solution of the inner Solver. */
+
+ void write_row_duals( void );
+
+/*--------------------------------------------------------------------------*/
+/* Gives the relaxed constraints the factors na, changing the Lagrangian
+ * terms, the Objective of the Lagrangian Dual and the multipliers
+ * accordingly; it is called while the inner Solver is not registered to
+ * the Lagrangian Dual. */
+
+ void apply_row_scales( const std::vector< double > & na );
+
+/*--------------------------------------------------------------------------*/
+/* The part of compute_row_scales() for intRowScaling 2 and 3, and the
+ * ranges R_i of intRowScaling 4 [see v_row_range]: rows are the relaxed
+ * constraints in the order of the multipliers, linear( con ) their
  * LinearFunction or nullptr. */
 
  template< class L >
@@ -2579,6 +2673,15 @@ FRowConstraint * constraint_with_index( Index i ) {
 
  int RowScaling;      ///< how the relaxed constraints are scaled
 
+ /// iterations of the inner Solver between the checks of the scaling
+ int RowScalingIter;
+
+ /// true once the checks of the dual scaling are over
+ bool f_rescaled = false;
+
+ /// true if the factors of intRowScaling 6 come from strRowScaleFile
+ bool f_row_file = false;
+
  std::string ISName;  ///< classname of the inner Solver
 
  std::string ISCfg;   ///< filename of the ComputeConfig of the inner Solver
@@ -2593,6 +2696,8 @@ FRowConstraint * constraint_with_index( Index i ) {
 
  std::string LDBlck_BSCfg;
  ///< the filename for the BlockSolverConfig of the LD
+
+ std::string RowScaleFile;  ///< the file of the duals of intRowScaling 6
 
  std::vector< int > WBCfg;    ///< map between sub-Block and BlockConfig
 
@@ -2683,6 +2788,19 @@ FRowConstraint * constraint_with_index( Index i ) {
   * relaxed constraint, in the same order as v_row_kind. */
 
  std::vector< double > v_row_scale;
+
+ /// the range of each relaxed constraint, with intRowScaling 4 and 5
+ /** v_row_range[ i ] is the \f$ R_i \f$ of the i-th relaxed constraint
+  * [see intRowScaling], 0 if it has none. */
+
+ std::vector< double > v_row_range;
+
+ /// the group of constraints of each relaxed constraint, with intRowScaling 4
+ /** v_row_family[ i ] is the index of the group of constraints of the i-th
+  * relaxed constraint among those scanned in set_Block(), Inf< Index >()
+  * for one added later. */
+
+ std::vector< Index > v_row_family;
 
  Index static_cons;  ///< number of static constraints
                      /** Total number of static constraints in the Block: the
