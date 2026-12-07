@@ -171,6 +171,9 @@ necessary to create the `../extlib/makefile-paths` out of the
 `extlib/makefile-default-paths-*` for your OS `*` and edit the relevant bits
 (commenting out all the rest).
 
+The makefile in `test/` builds the four testers of the module, including
+`BundleSolver` (and thus `MILPSolver`) besides the core SMS++ library.
+
 Check the [SMS++ installation wiki](https://gitlab.com/smspp/smspp-project/-/wikis/Customize-the-configuration#location-of-external-libraries)
 for further details.
 

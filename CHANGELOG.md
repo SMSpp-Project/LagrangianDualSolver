@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `test/makefile`, which builds `LagrangianDualSolver_unit_test`,
+  `partial_solution_test`, `delta_cutoff_test` and `proximal_inplace_test`
+  with `BundleSolver`
+
 - `strNodeISCfg` of `LagrangianDualRelaxationSolver`, the file of a
   `ComputeConfig` that the inner `Solver` is given at every `compute()` after
   the first one since `set_Block()`, i.e., at the nodes of a Branch-and-Bound
