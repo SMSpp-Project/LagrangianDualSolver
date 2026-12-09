@@ -1888,6 +1888,8 @@ public:
 
  [[nodiscard]] const std::string & get_str_par( idx_type par )
   const override {
+  if( par == Solver::strLogFileName )
+   return( Solver::get_str_par( par ) );
   switch( par ) {
    case( str_LDSlv_ISName ): return( ISName );
    case( str_LDSlv_ISCfg ):  return( ISCfg );

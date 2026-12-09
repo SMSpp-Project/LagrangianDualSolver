@@ -962,6 +962,11 @@ void LagrangianDualSolver::set_par( idx_type par , double value )
 void LagrangianDualSolver::set_par( idx_type par , std::string && value )
 {
  switch( par ) {
+  case( Solver::strLogFileName ):
+   // Own the stream here: set_log() also forwards it to the inner solver,
+   // so PPH and Bundle statistics share the same per-instance log.
+   Solver::set_par( par , std::move( value ) );
+   break;
   case( str_LDSlv_ISName ): {
    std::string tval( SMSpp_classname_normalise( std::move( value ) ) );
    if( ISName != tval ) {
