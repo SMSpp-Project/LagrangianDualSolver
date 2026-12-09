@@ -201,7 +201,8 @@ class PrimalProximalHeur : public LagrangianDualSolver
    * problem the primal recovery is, i.e., the one that turns a fractional
    * point into a feasible solution of the original problem; a Solver that
    * returns kLowPrecision with a solution, as a heuristic does, has
-   * recovered one. With the empty string there is no primal recovery, and
+   * recovered one. With the empty string (or '-' in a text configuration)
+   * there is no primal recovery, and
    * the only solutions recorded are those the iterations happen to hit. A
    * relative name is looked for after the filename prefix of the
    * Configuration, then among the data the module installs
@@ -234,6 +235,7 @@ class PrimalProximalHeur : public LagrangianDualSolver
   MaxThread = Solver::get_dflt_int_par( intMaxThread );
   R         = get_dflt_dbl_par( dbl_penaltyFactor );
   RelAcc    = Solver::get_dflt_dbl_par( dblRelAcc );
+  FeasTol   = get_dflt_dbl_par( dblFAccSol );
   MaxTime   = Solver::get_dflt_dbl_par( dblMaxTime );
   }
 
@@ -361,6 +363,10 @@ class PrimalProximalHeur : public LagrangianDualSolver
   *
   * - dbl_penaltyFactor [0]: factor for the quadratic proximal term added
   *                          to the inner objective to force integrality.
+  *
+  * - dblFAccSol [1e-6]: maximum relative constraint violation of a saved
+  *   primal. Both physical feasibility and relaxed coupling rows are
+  *   checked; this is independent of the inner dual solver's accuracy.
   *
   * - dblMaxTime [Inf]: the time the heuristic is given as a whole. Every
   *                     Solver it runs is given the minimum between its own
@@ -676,6 +682,7 @@ class PrimalProximalHeur : public LagrangianDualSolver
  [[nodiscard]] double get_dflt_dbl_par( idx_type par ) const override {
   switch( par ) {
    case( dbl_penaltyFactor ): return( 0 );
+   case( dblFAccSol ): return( 1e-6 );
    }
   return( LagrangianDualSolver::get_dflt_dbl_par( par ) );
   }
@@ -718,6 +725,7 @@ class PrimalProximalHeur : public LagrangianDualSolver
   switch( par ) {
    case( dbl_penaltyFactor ): return( R );
    case( dblRelAcc ):         return( RelAcc );
+   case( dblFAccSol ):        return( FeasTol );
    case( dblMaxTime ):        return( MaxTime );
    }
   return( LagrangianDualSolver::get_dbl_par( par ) );
@@ -909,6 +917,8 @@ class PrimalProximalHeur : public LagrangianDualSolver
  double R;        ///< proximal penalty factor (dbl_penaltyFactor)
 
  double RelAcc;   ///< accuracy required of the solution found (dblRelAcc)
+
+ double FeasTol;  ///< physical and coupling feasibility tolerance (dblFAccSol)
 
  double MaxTime;  ///< time limit of the whole heuristic (dblMaxTime)
 
@@ -1117,10 +1127,13 @@ class PrimalProximalHeur : public LagrangianDualSolver
   * rather than handed over, since whoever asks the solver for a solution
   * takes it as feasible and its value as a bound. With \p check_bound false
   * the value is not compared with the bound, which is what one wants before
-  * compute() has run and no bound is known (say, in add_solution()): only
-  * the rows of f_Block are then checked. */
+  * compute() has run and no bound is known (say, in add_solution()): physical
+  * feasibility and the rows of f_Block are still checked at dblFAccSol. */
 
  bool is_recovered_feasible( double value , bool check_bound = true );
+
+ /// physical feasibility with this heuristic's dblFAccSol
+ bool is_physical_feasible( void ) const;
 
 /*--------------------------------------------------------------------------*/
 

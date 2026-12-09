@@ -367,6 +367,11 @@ void PrimalProximalHeur::set_par( idx_type par , double value )
   // those of this algorithm; the accuracy the inner Solver solves the
   // Lagrangian Dual with is in its own ComputeConfig [see str_LDSlv_ISCfg]
   case( dblRelAcc ):      RelAcc = value; break;
+  case( dblFAccSol ):
+   if( ! std::isfinite( value ) || value < 0 )
+    throw( std::invalid_argument( "PrimalProximalHeur: invalid dblFAccSol" ) );
+   FeasTol = value;
+   break;
   case( dblMaxTime ):     MaxTime = value; break;
   default:
    LagrangianDualSolver::set_par( par , value );
@@ -380,7 +385,9 @@ void PrimalProximalHeur::set_par( idx_type par , std::string && value )
  if( par == strWarmStartBSC )
   WarmStartBSC = std::move( value );
  else if( par == strRecoveryBSC )
-  RecoveryBSC = std::move( value );
+  // ComputeConfig's text format reads whitespace-delimited strings: '-'
+  // makes the documented empty-string setting expressible in BSC files.
+  RecoveryBSC = value == "-" ? std::string() : std::move( value );
  else
   LagrangianDualSolver::set_par( par , std::move( value ) );
 
@@ -558,6 +565,11 @@ int PrimalProximalHeur::compute( bool changedvars )
   };
 
  auto record_feasible = [ this , & sol_cmp ]( double value ) {
+  // Every insertion, including event and convexified points, uses the same
+  // gate. A recovery solver's incumbent is not a feasibility certificate
+  // for the original physical problem.
+  if( ! is_recovered_feasible( value ) )
+   return;
   // is the new value better than the current best?
   const bool better = f_max ? ( value > best_bound ) : ( value < best_bound );
   if( better )
@@ -845,7 +857,7 @@ int PrimalProximalHeur::compute( bool changedvars )
       *f_log << "  (event) IS_INTEGER_SOL, LB = "
              << ( InnerSolver->get_lb() - addterm ) << std::endl;
 
-     if( f_Block->is_feasible() ) {
+     if( is_physical_feasible() ) {
       LOG_VERB( 2 )
        *f_log << "  (event) IS_FEASIBLE_SOL: " << value_FUNCTION
               << std::endl;
@@ -993,13 +1005,16 @@ int PrimalProximalHeur::compute( bool changedvars )
   // BIN_VARS mode) and we are past the first iteration, or at the first one
   // if it is the only one [see f_NoHeur], which then records the point by
   // its true cost alone, with no recovery: otherwise a feasible Lagrangian
-  // solution would be lost, and a node that it solves would be left open
+  // solution would be lost, and a node that it solves would be left open.
+  // NoRecIfFeas also retains an admissible first-iteration point before
+  // convexification overwrites the continuous variables: without an
+  // auxiliary recovery that may be the only available primal incumbent.
   #ifdef BIN_VARS
-  const bool can_record = f_Block->is_feasible() && is_integer &&
-                          ( ( iters >= 1 ) || f_NoHeur );
+  const bool can_record = is_physical_feasible() && is_integer &&
+                          ( ( iters >= 1 ) || f_NoHeur || NoRecIfFeas );
   #else
-   const bool can_record = f_Block->is_feasible() &&
-                           ( ( iters >= 1 ) || f_NoHeur );
+   const bool can_record = is_physical_feasible() &&
+                           ( ( iters >= 1 ) || f_NoHeur || NoRecIfFeas );
   #endif
   if( can_record && f_NoHeur ) {
    if( const double value = solution_value() ;
@@ -1048,8 +1063,18 @@ int PrimalProximalHeur::compute( bool changedvars )
     catch( std::domain_error & ) {
      conv = false;
      }
-    if( conv )
+    if( conv ) {
      v_LagrConvSol.resize( NumStatVar );
+     // Keep the actual relaxation point for branching. Rounding a primal
+     // candidate below must not erase its original fractional coordinates,
+     // including when that rounded candidate fails physical feasibility.
+     Index k = 0;
+     for( Index index = 0 ; index < f_Block->get_number_nested_Blocks() ;
+          ++index )
+      for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar )
+       v_LagrConvSol[ k++ ] =
+        idx_to_var_sbi1[ index ][ ivar ].second->get_value();
+     }
     // an integral convexified solution that satisfies the rows of the Block
     // is a solution worth the bound (up to the accuracy of the Lagrangian
     // Dual), which closes the gap: it is recorded by its true cost. Its
@@ -1063,7 +1088,7 @@ int PrimalProximalHeur::compute( bool changedvars )
        const auto var = idx_to_var_sbi1[ index ][ ivar ].second;
        var->set_value( std::round( var->get_value() ) );
        }
-     if( f_Block->is_feasible() )
+     if( is_physical_feasible() )
       if( const double value = solution_value() ;
 	  is_recovered_feasible( value ) )
        record_feasible( value );
@@ -1073,8 +1098,6 @@ int PrimalProximalHeur::compute( bool changedvars )
     for( Index index = 0 ; index < n_sub ; ++index )
      for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar ) {
       const auto var = idx_to_var_sbi1[ index ][ ivar ].second;
-      if( conv )
-       v_LagrConvSol[ kvar ] = var->get_value();
       var->set_value( sol[ kvar ] );
       ++kvar;
       }
@@ -1259,7 +1282,7 @@ void PrimalProximalHeur::process_outstanding_Modification( void )
 
   for( auto & sol : v_best_sol ) {
    sol.first->write( f_Block );
-   if( f_Block->is_feasible() )
+   if( is_recovered_feasible( sol.second , false ) )
     v_best_sol_new.push_back( sol );
    else
     delete sol.first;
@@ -1418,16 +1441,30 @@ double PrimalProximalHeur::recovery_reserve( void )
 
 /*--------------------------------------------------------------------------*/
 
-// what a recovered point may violate a row of the Block by, in relative
-// terms: past this it is not a point of the original problem, whatever its
-// cost says, and handing it over would call a bound what is not one
-static constexpr double kRecViol = 1e-6;
+bool PrimalProximalHeur::is_physical_feasible( void ) const
+{
+ SimpleConfiguration< double > feasibility( FeasTol );
+ return( f_Block->is_feasible( false , & feasibility ) );
+}
 
 /*--------------------------------------------------------------------------*/
 
 bool PrimalProximalHeur::is_recovered_feasible( double value ,
                                                  bool check_bound )
 {
+ if( ! std::isfinite( value ) )
+  return( false );
+
+ // The rows below include relaxed coupling constraints, but cannot see
+ // physical constraints owned by nested Blocks (e.g. a flow's delay).
+ // Check those too, using the tolerance of this heuristic rather than
+ // the unrelated accuracy of its inner dual solver.
+ if( ! is_physical_feasible() ) {
+  LOG_VERB( 1 )
+   *f_log << "  the recovered point fails physical feasibility at tolerance "
+          << FeasTol << ": discarded" << std::endl;
+  return( false );
+  }
  /* What the recovery leaves in the Block is the optimum of a restriction of
   * the original problem, hence a feasible point with its true cost: this
   * checks that it is one before it is recorded, since a point that is not
@@ -1454,9 +1491,9 @@ bool PrimalProximalHeur::is_recovered_feasible( double value ,
    }
   }
 
-  /* is_feasible() is not the question here: the Constraint the Lagrangian
-  * Dual dualizes are relaxed, and it passes over them, which is exactly
-  * where a recovered point can be wrong. The rows of the Block are
+ /* The physical check above is not sufficient: the Constraint the
+  * Lagrangian Dual dualizes are relaxed, and is_feasible() passes over
+  * them. The rows of the Block are
   * therefore measured one by one, as whoever checks a reconstruction does,
   * and the largest relative violation decides. */
 
@@ -1467,14 +1504,15 @@ bool PrimalProximalHeur::is_recovered_feasible( double value ,
    viol = Inf< double >();
    return;
    }
-  viol = std::max( viol , double( cnst.rel_viol() ) );
+  const double v = cnst.rel_viol();
+  viol = std::isfinite( v ) ? std::max( viol , v ) : Inf< double >();
   };
 
  f_Block->for_each_constraint_group( [ & see ]( const BaseGroup & group ) {
    group.for_each_as< FRowConstraint >( see ); } );
 
-    if( viol > kRecViol ) {
-  LOG_VERB( 2 )
+ if( viol > FeasTol ) {
+  LOG_VERB( 1 )
    *f_log << "  the recovered point violates the rows of the Block by "
           << viol << ": discarded" << std::endl;
   return( false );
