@@ -95,6 +95,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- while the components are with their father, a `GroupModification` that
+  bunches up the changes of several of them, or of them and of the father,
+  as the one of a channel the father opens on itself, is split, each change
+  going to the `LagBFunction` of its component; it all went to the
+  component of its first change, whose `LagBFunction` threw "mod is from
+  unknown Block", e.g., on the ranged changes of the transportation costs
+  of a `CapacitatedFacilityLocationBlock` in its knapsack formulation
+
 - with the `makefile`, `PrimalProximalHeur` finds its default
   `RecoveryCfg.txt` in the source tree from whatever directory the program
   runs in, and not only from the one it was compiled from
