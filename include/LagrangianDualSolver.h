@@ -2725,6 +2725,14 @@ FRowConstraint * constraint_with_index( Index i ) {
 
  Index component_of( const Block * b ) const;
 
+ /// the index in v_component of the component \p mod concerns
+ /** Returns the index of the component that every Modification inside
+  * \p mod (\p mod itself, if it is not a GroupModification) concerns
+  * [see component_of()], f_nsb if none of them concerns a component, and
+  * f_nsb + 1 if they concern different components, or some of them none. */
+
+ Index destination_of( const Modification * mod ) const;
+
  /// writes again the Lagrangian terms of the components in v_reweight
  /** Each coefficient of the Lagrangian term of a component whose Variable
   * changed weight [see v_reweight] is read again from the relaxed row,
