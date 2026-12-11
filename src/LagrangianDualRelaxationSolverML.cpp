@@ -243,14 +243,14 @@ void LagrangianDualRelaxationSolverML::set_global_information(
 LagrangianDualRelaxationSolverML::Index
 LagrangianDualRelaxationSolverML::choose( std::vector< Cand > & cands )
 {
- if( f_branch_strategy != eOnline )
+ if( f_rule.get_strategy() != eOnline )
   return( LagrangianDualRelaxationSolver::choose( cands ) );
 
- if( f_strong_cands <= 0 )
+ if( f_rule.get_strong_cands() <= 0 )
   throw( std::invalid_argument( "LagrangianDualRelaxationSolverML::choose: "
 				"intStrongCands must be positive" ) );
- if( cands.size() > Index( f_strong_cands ) )
-  cands.resize( f_strong_cands );
+ if( cands.size() > Index( f_rule.get_strong_cands() ) )
+  cands.resize( f_rule.get_strong_cands() );
  const auto x = features( cands );
 
  // the model, if it is already fitted: the candidate it scores best

@@ -51,6 +51,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `LagrangianDualRelaxationSolver` chooses the variable to branch upon, runs
+  strong branching, writes `strStrongLog`, learns the pseudocosts and gives
+  the estimates of the children through the `BranchingRule` of SMS++, which
+  holds the code that it had, with the same results; the candidates, the
+  evaluation of a child and the `LagrangianChange` of the children stay in
+  it
+
 - `intMaxThread` of `PrimalProximalHeur` follows the convention of
   `ThinComputeInterface`: it counts the threads of the consensus recovery
   with the calling one, where it counted them besides it (k now gives the

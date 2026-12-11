@@ -308,10 +308,14 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
  /// the possible values of intBranchStrategy
 
  enum branch_strategy {
-  eMostFractional = 0 ,  ///< the variable with the most fractional value
-  eStrongBranching = 1 , ///< the best of intStrongCands by strong branching
-  eLearned = 2 ,         ///< the best of intStrongCands by strBranchModel
-  eOnline = 3            ///< strong branching, then a model learned online
+  /// the variable with the most fractional value
+  eMostFractional = BranchingRule::eMostFractional ,
+  /// the best of intStrongCands by strong branching
+  eStrongBranching = BranchingRule::eStrongBranching ,
+  /// the best of intStrongCands by strBranchModel
+  eLearned = BranchingRule::eLearned ,
+  /// strong branching, then a model learned online
+  eOnline = BranchingRule::eOnline
   };
 
  /// the possible values of intApplyStrategy
@@ -764,9 +768,23 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
 
 /*--------------------------------------------------------------------------*/
  /// strong branching on the candidates [see intBranchStrategy]
+ /** By BranchingRule::strong(), the children starting from the
+  * multipliers of the node. */
 
  std::vector< StrongEval > strong_branching(
 					      const std::vector< Cand > & cands );
+
+/*--------------------------------------------------------------------------*/
+ /// the bounds of the children of the candidates, for strong branching
+ /** The BranchingRule::Evaluator that applies the two LagrangianChange of
+  * the candidate of a position in \p cands, starting from the multipliers
+  * \p cntr, solves each child within the time left to the node [see
+  * dblMaxTime] and undoes it [see child_bound()]; \p cands must outlive
+  * it. */
+
+ BranchingRule::Evaluator children(
+		 const std::vector< Cand > & cands ,
+		 const std::shared_ptr< const LagrangianChange::Center > & cntr );
 
 /*--------------------------------------------------------------------------*/
  /// append the data of strong branching to strStrongLog (if any)
@@ -792,10 +810,10 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
 /*-------------------------- PROTECTED FIELDS ------------------------------*/
 /*--------------------------------------------------------------------------*/
 
- int f_branch_strategy = eMostFractional;  ///< intBranchStrategy
- int f_strong_cands = 10;                  ///< intStrongCands
- std::string f_strong_log;                 ///< strStrongLog
- Index f_n_branch = 0;                     ///< calls of branch() so far
+ /// the choice of the candidate and the estimates of the children, with
+ /// intBranchStrategy, intStrongCands, intBranchEstimate, strStrongLog,
+ /// strBranchModel and strEstimateModel
+ BranchingRule f_rule;
 
 /*--------------------------------------------------------------------------*/
 /*--------------------- PRIVATE PART OF THE CLASS --------------------------*/
@@ -830,7 +848,8 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
 /*--------------------------------------------------------------------------*/
  /// the candidates as BranchCandidate, in the same order
  /** The second point is the Lagrangian solution, the blocks are the
-  * sub-Blocks, and the id of a candidate is its index in \p cands. */
+  * sub-Blocks, and the id of a candidate is its index k among the binary
+  * static variables, the same at all the nodes. */
 
  std::vector< BranchCandidate > describe( const std::vector< Cand > & cands )
   const;
@@ -901,23 +920,10 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
 /*--------------------------------------------------------------------------*/
 
  int f_apply_strategy = eMaster;           ///< intApplyStrategy
- std::string f_branch_model;               ///< strBranchModel
  std::vector< std::string > f_branch_groups; ///< vstrBranchGroups
- int f_branch_estimate = 0;                ///< intBranchEstimate
  int f_heur_freq = 1;                      ///< intHeurFreq
  int f_delta_cutoff = 0;                   ///< intDeltaCutOff
  Index f_ncompute = 0;                     ///< the calls to compute()
- std::string f_estimate_model;             ///< strEstimateModel
-
- /// the model of eLearned, read from strBranchModel at its first use
- LearnedBranching f_model;
-
- /// the pseudocosts of the binary variables, by their index k
- PseudoCosts f_pc;
-
- /// the priors of the pseudocosts, read from strEstimateModel at its first
- /// use
- LearnedPseudoCosts f_pc_model;
 
  std::string f_node_iscfg;                 ///< strNodeISCfg
 
