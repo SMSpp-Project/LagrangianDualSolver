@@ -368,6 +368,12 @@ namespace SMSpp_di_unipi_it
  * We assume that these cases either do not occur or are dealt with by the
  * user of LagrangianDualSolver.
  *
+ * The relaxed constraints can be scaled [see intRowScaling], as in
+ *
+ *   A. Frangioni, E. Gorgone, D. Meoli "A General Scaling Scheme for
+ *   Lagrangian Relaxation in Structured Optimization Problems" preprint,
+ *   2026
+ *
  * After all is said and done, an appropriate Solver is registered to the
  * Lagrangian Dual Block and used to solve it. Its solution is used as the
  * dual solution of (B), while a primal solution is constructed by
@@ -476,7 +482,13 @@ public:
   * in which the inner Solver sees the multipliers, and with it how fast a
   * method of the bundle or subgradient family converges when different
   * families of relaxed constraints have multipliers of very different
-  * size. The possible values are:
+  * size; see
+  *
+  *    A. Frangioni, E. Gorgone, D. Meoli "A General Scaling Scheme for
+  *    Lagrangian Relaxation in Structured Optimization Problems" preprint,
+  *    2026
+  *
+  * The possible values are:
   *
   * - 0: no scaling, \f$ \alpha_i = 1 \f$;
   *
