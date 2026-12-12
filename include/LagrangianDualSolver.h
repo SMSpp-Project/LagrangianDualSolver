@@ -2001,6 +2001,8 @@ public:
 
  [[nodiscard]] const std::string & get_str_par( idx_type par )
   const override {
+  if( par == Solver::strLogFileName )
+   return( Solver::get_str_par( par ) );
   switch( par ) {
    case( str_LDSlv_ISName ): return( ISName );
    case( str_LDSlv_ISCfg ):  return( ISCfg );
@@ -2517,12 +2519,12 @@ FRowConstraint * constraint_with_index( Index i ) {
 /* If NNMult == true, the Lagrangian multipliers of inequality constraints
  * are all constructed as to be non-negative. This means that:
  *
- * - for a maximization original problem (f_max == true) a <= constraint
- *   is passed as it is in the Lagrangian term, while a >= need be changed
+ * - for a maximization original problem (f_max == true) a >= constraint
+ *   is passed as it is in the Lagrangian term, while a <= need be changed
  *   sign (both all the coefficients and the RHS/LHS)
  *
- * - for a minimization original problem (f_max == false) a >= constraint
- *   is passed as it is in the Lagrangian term, while a <= need be changed
+ * - for a minimization original problem (f_max == false) a <= constraint
+ *   is passed as it is in the Lagrangian term, while a >= need be changed
  *   sign (both all the coefficients and the RHS/LHS) */
 
  bool to_be_reversed( const FRowConstraint & con );
@@ -2934,6 +2936,14 @@ FRowConstraint * constraint_with_index( Index i ) {
   * component. */
 
  Index component_of( const Block * b ) const;
+
+ /// the index in v_component of the component \p mod concerns
+ /** Returns the index of the component that every Modification inside
+  * \p mod (\p mod itself, if it is not a GroupModification) concerns
+  * [see component_of()], f_nsb if none of them concerns a component, and
+  * f_nsb + 1 if they concern different components, or some of them none. */
+
+ Index destination_of( const Modification * mod ) const;
 
  /// writes again the Lagrangian terms of the components in v_reweight
  /** Each coefficient of the Lagrangian term of a component whose Variable

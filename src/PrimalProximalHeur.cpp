@@ -62,19 +62,11 @@
 #include "BlockSolverConfig.h"
 
 #include <chrono>
-#include <cstdlib>
 #include <iostream>
 
 #include <atomic>
 
 #include <cmath>
-
-// optional statistics (environment variable SFDCR_STATS): one line per
-// iteration with the time of the Lagrangian Dual and the cumulative time of
-// the primal recovery, printed on std::cout
-namespace {
- const bool pph_stats = ( std::getenv( "SFDCR_STATS" ) != nullptr );
- }
 
 #include <exception>
 
@@ -375,6 +367,11 @@ void PrimalProximalHeur::set_par( idx_type par , double value )
   // those of this algorithm; the accuracy the inner Solver solves the
   // Lagrangian Dual with is in its own ComputeConfig [see str_LDSlv_ISCfg]
   case( dblRelAcc ):      RelAcc = value; break;
+  case( dblFAccSol ):
+   if( ! std::isfinite( value ) || value < 0 )
+    throw( std::invalid_argument( "PrimalProximalHeur: invalid dblFAccSol" ) );
+   FeasTol = value;
+   break;
   case( dblMaxTime ):     MaxTime = value; break;
   default:
    LagrangianDualSolver::set_par( par , value );
@@ -388,7 +385,9 @@ void PrimalProximalHeur::set_par( idx_type par , std::string && value )
  if( par == strWarmStartBSC )
   WarmStartBSC = std::move( value );
  else if( par == strRecoveryBSC )
-  RecoveryBSC = std::move( value );
+  // ComputeConfig's text format reads whitespace-delimited strings: '-'
+  // makes the documented empty-string setting expressible in BSC files.
+  RecoveryBSC = value == "-" ? std::string() : std::move( value );
  else
   LagrangianDualSolver::set_par( par , std::move( value ) );
 
@@ -566,6 +565,11 @@ int PrimalProximalHeur::compute( bool changedvars )
   };
 
  auto record_feasible = [ this , & sol_cmp ]( double value ) {
+  // Every insertion, including event and convexified points, uses the same
+  // gate. A recovery solver's incumbent is not a feasibility certificate
+  // for the original physical problem.
+  if( ! is_recovered_feasible( value ) )
+   return;
   // is the new value better than the current best?
   const bool better = f_max ? ( value > best_bound ) : ( value < best_bound );
   if( better )
@@ -854,7 +858,7 @@ int PrimalProximalHeur::compute( bool changedvars )
       *f_log << "  (event) IS_INTEGER_SOL, LB = "
              << ( InnerSolver->get_lb() - addterm ) << std::endl;
 
-     if( f_Block->is_feasible() ) {
+     if( is_physical_feasible() ) {
       LOG_VERB( 2 )
        *f_log << "  (event) IS_FEASIBLE_SOL: " << value_FUNCTION
               << std::endl;
@@ -955,7 +959,7 @@ int PrimalProximalHeur::compute( bool changedvars )
 
   value_FUNCTION = get_funct_value();
 
-  if( pph_stats ) {
+  LOG_VERB( 3 ) {
    Index nchg = 0;
    double l1 = 0;
    for( Index ivar = 0 ; ivar < NumStatVar ; ++ivar ) {
@@ -963,11 +967,11 @@ int PrimalProximalHeur::compute( bool changedvars )
     if( dd > 1e-6 ) ++nchg;
     l1 += dd;
     }
-   std::cout << "PPHSTAT dist iter " << iters << " penalized " << penalized
-             << " nvars " << NumStatVar << " changed " << nchg << " l1 "
-             << l1 << " penalty " << penalty << " addterm " << addterm
-             << " value_bound " << value_bound << " funct " << value_FUNCTION
-             << std::endl;
+   *f_log << "PPHSTAT dist iter " << iters << " penalized " << penalized
+          << " nvars " << NumStatVar << " changed " << nchg << " l1 "
+          << l1 << " penalty " << penalty << " addterm " << addterm
+          << " value_bound " << value_bound << " funct " << value_FUNCTION
+          << std::endl;
    }
 
   LOG_VERB( 2 ) {
@@ -1002,13 +1006,16 @@ int PrimalProximalHeur::compute( bool changedvars )
   // BIN_VARS mode) and we are past the first iteration, or at the first one
   // if it is the only one [see f_NoHeur], which then records the point by
   // its true cost alone, with no recovery: otherwise a feasible Lagrangian
-  // solution would be lost, and a node that it solves would be left open
+  // solution would be lost, and a node that it solves would be left open.
+  // NoRecIfFeas also retains an admissible first-iteration point before
+  // convexification overwrites the continuous variables: without an
+  // auxiliary recovery that may be the only available primal incumbent.
   #ifdef BIN_VARS
-  const bool can_record = f_Block->is_feasible() && is_integer &&
-                          ( ( iters >= 1 ) || f_NoHeur );
+  const bool can_record = is_physical_feasible() && is_integer &&
+                          ( ( iters >= 1 ) || f_NoHeur || NoRecIfFeas );
   #else
-   const bool can_record = f_Block->is_feasible() &&
-                           ( ( iters >= 1 ) || f_NoHeur );
+   const bool can_record = is_physical_feasible() &&
+                           ( ( iters >= 1 ) || f_NoHeur || NoRecIfFeas );
   #endif
   if( can_record && f_NoHeur ) {
    if( const double value = solution_value() ;
@@ -1057,8 +1064,18 @@ int PrimalProximalHeur::compute( bool changedvars )
     catch( std::domain_error & ) {
      conv = false;
      }
-    if( conv )
+    if( conv ) {
      v_LagrConvSol.resize( NumStatVar );
+     // Keep the actual relaxation point for branching. Rounding a primal
+     // candidate below must not erase its original fractional coordinates,
+     // including when that rounded candidate fails physical feasibility.
+     Index k = 0;
+     for( Index index = 0 ; index < f_Block->get_number_nested_Blocks() ;
+          ++index )
+      for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar )
+       v_LagrConvSol[ k++ ] =
+        idx_to_var_sbi1[ index ][ ivar ].second->get_value();
+     }
     // an integral convexified solution that satisfies the rows of the Block
     // is a solution worth the bound (up to the accuracy of the Lagrangian
     // Dual), which closes the gap: it is recorded by its true cost. Its
@@ -1072,7 +1089,7 @@ int PrimalProximalHeur::compute( bool changedvars )
        const auto var = idx_to_var_sbi1[ index ][ ivar ].second;
        var->set_value( std::round( var->get_value() ) );
        }
-     if( f_Block->is_feasible() )
+     if( is_physical_feasible() )
       if( const double value = solution_value() ;
 	  is_recovered_feasible( value ) )
        record_feasible( value );
@@ -1082,8 +1099,6 @@ int PrimalProximalHeur::compute( bool changedvars )
     for( Index index = 0 ; index < n_sub ; ++index )
      for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar ) {
       const auto var = idx_to_var_sbi1[ index ][ ivar ].second;
-      if( conv )
-       v_LagrConvSol[ kvar ] = var->get_value();
       var->set_value( sol[ kvar ] );
       ++kvar;
       }
@@ -1092,14 +1107,14 @@ int PrimalProximalHeur::compute( bool changedvars )
 
   ++iters;
 
-  if( pph_stats )
-   std::cout << "PPHSTAT iter " << ( iters - 1 ) << " penalized " << penalized
-             << " dual_time " << stat_dual_time << " inner_iters "
-             << InnerSolver->get_elapsed_iterations() << " status " << res
-             << " inner_lb " << InnerSolver->get_lb() << " inner_ub "
-             << InnerSolver->get_ub() << " rec_time_cum " << f_rec_time
-             << " rec_calls_cum " << f_rec_calls << " elapsed " << elapsed()
-             << " best " << ( f_max ? get_lb() : get_ub() ) << std::endl;
+  LOG_VERB( 3 )
+   *f_log << "PPHSTAT iter " << ( iters - 1 ) << " penalized " << penalized
+          << " dual_time " << stat_dual_time << " inner_iters "
+          << InnerSolver->get_elapsed_iterations() << " status " << res
+          << " inner_lb " << InnerSolver->get_lb() << " inner_ub "
+          << InnerSolver->get_ub() << " rec_time_cum " << f_rec_time
+          << " rec_calls_cum " << f_rec_calls << " elapsed " << elapsed()
+          << " best " << ( f_max ? get_lb() : get_ub() ) << std::endl;
 
   // the accuracy required of the heuristic has been reached: the best
   // feasible solution found is within RelAcc of the optimum, since the
@@ -1159,10 +1174,10 @@ int PrimalProximalHeur::compute( bool changedvars )
   return( res );
   }
 
- if( pph_stats )
-  std::cout << "PPHSTAT loop_end iters " << iters << " rec_time_cum "
-	    << f_rec_time << " rec_calls_cum " << f_rec_calls
-	    << " elapsed " << elapsed() << std::endl;
+ LOG_VERB( 3 )
+  *f_log << "PPHSTAT loop_end iters " << iters << " rec_time_cum "
+         << f_rec_time << " rec_calls_cum " << f_rec_calls
+         << " elapsed " << elapsed() << std::endl;
 
  // final primal recovery: a Lagrangian point in general violates the
  // coupling constraints of f_Block. Now that the inner objectives have been
@@ -1183,10 +1198,10 @@ int PrimalProximalHeur::compute( bool changedvars )
    record_feasible( rec_cost );
   }
 
- if( pph_stats )
-  std::cout << "PPHSTAT end converged " << is_the_same << " rec_time_cum "
-	    << f_rec_time << " rec_calls_cum " << f_rec_calls
-	    << " elapsed " << elapsed() << std::endl;
+ LOG_VERB( 3 )
+  *f_log << "PPHSTAT end converged " << is_the_same << " rec_time_cum "
+         << f_rec_time << " rec_calls_cum " << f_rec_calls
+         << " elapsed " << elapsed() << std::endl;
 
  LOG_VERB( 2 )
   *f_log << "PrimalProximalHeur::compute: "
@@ -1268,7 +1283,7 @@ void PrimalProximalHeur::process_outstanding_Modification( void )
 
   for( auto & sol : v_best_sol ) {
    sol.first->write( f_Block );
-   if( f_Block->is_feasible() )
+   if( is_recovered_feasible( sol.second , false ) )
     v_best_sol_new.push_back( sol );
    else
     delete sol.first;
@@ -1427,16 +1442,30 @@ double PrimalProximalHeur::recovery_reserve( void )
 
 /*--------------------------------------------------------------------------*/
 
-// what a recovered point may violate a row of the Block by, in relative
-// terms: past this it is not a point of the original problem, whatever its
-// cost says, and handing it over would call a bound what is not one
-static constexpr double kRecViol = 1e-6;
+bool PrimalProximalHeur::is_physical_feasible( void ) const
+{
+ SimpleConfiguration< double > feasibility( FeasTol );
+ return( f_Block->is_feasible( false , & feasibility ) );
+}
 
 /*--------------------------------------------------------------------------*/
 
 bool PrimalProximalHeur::is_recovered_feasible( double value ,
                                                  bool check_bound )
 {
+ if( ! std::isfinite( value ) )
+  return( false );
+
+ // The rows below include relaxed coupling constraints, but cannot see
+ // physical constraints owned by nested Blocks (e.g. a flow's delay).
+ // Check those too, using the tolerance of this heuristic rather than
+ // the unrelated accuracy of its inner dual solver.
+ if( ! is_physical_feasible() ) {
+  LOG_VERB( 1 )
+   *f_log << "  the recovered point fails physical feasibility at tolerance "
+          << FeasTol << ": discarded" << std::endl;
+  return( false );
+  }
  /* What the recovery leaves in the Block is the optimum of a restriction of
   * the original problem, hence a feasible point with its true cost: this
   * checks that it is one before it is recorded, since a point that is not
@@ -1463,9 +1492,9 @@ bool PrimalProximalHeur::is_recovered_feasible( double value ,
    }
   }
 
-  /* is_feasible() is not the question here: the Constraint the Lagrangian
-  * Dual dualizes are relaxed, and it passes over them, which is exactly
-  * where a recovered point can be wrong. The rows of the Block are
+ /* The physical check above is not sufficient: the Constraint the
+  * Lagrangian Dual dualizes are relaxed, and is_feasible() passes over
+  * them. The rows of the Block are
   * therefore measured one by one, as whoever checks a reconstruction does,
   * and the largest relative violation decides. */
 
@@ -1476,14 +1505,15 @@ bool PrimalProximalHeur::is_recovered_feasible( double value ,
    viol = Inf< double >();
    return;
    }
-  viol = std::max( viol , double( cnst.rel_viol() ) );
+  const double v = cnst.rel_viol();
+  viol = std::isfinite( v ) ? std::max( viol , v ) : Inf< double >();
   };
 
  f_Block->for_each_constraint_group( [ & see ]( const BaseGroup & group ) {
    group.for_each_as< FRowConstraint >( see ); } );
 
-    if( viol > kRecViol ) {
-  LOG_VERB( 2 )
+ if( viol > FeasTol ) {
+  LOG_VERB( 1 )
    *f_log << "  the recovered point violates the rows of the Block by "
           << viol << ": discarded" << std::endl;
   return( false );
@@ -1779,7 +1809,7 @@ bool PrimalProximalHeur::consensus_recovery( double & cost )
   delete recovery;
   };
 
- const Index nt = std::min( Index( std::max( MaxThread , 0 ) ) + 1 , K );
+ const Index nt = std::min( Index( max_thread( MaxThread ) ) , K );
  std::atomic< Index > next( 0 );
  std::exception_ptr error;
  std::mutex error_mutex;
@@ -1877,6 +1907,38 @@ bool PrimalProximalHeur::add_solution( void )
  }  // end( PrimalProximalHeur::add_solution )
 
 /*--------------------------------------------------------------------------*/
+// takes the father away from the LagBFunction holding the sub-Block for its
+// lifetime: the proximal term is written over the Lagrangian costs, which
+// the Solver of f_Block have not seen [see LagBFunction::add_Modification()],
+// and is gone before compute() returns, so its Modification are for the
+// LagBFunction only. Forwarded to f_Block, they would add to the costs of
+// its Solver the difference from costs these never had
+
+namespace {
+
+class ProximalUnseen {
+ public:
+  ProximalUnseen( const std::vector< LagBFunction * > & lbfs ,
+		  Block * father , bool on )
+   : f_lbfs( on ? lbfs : std::vector< LagBFunction * >() ) ,
+     f_father( father ) {
+   for( auto lbf : f_lbfs )
+    lbf->set_f_Block( nullptr );
+   }
+  ~ProximalUnseen() {
+   for( auto lbf : f_lbfs )
+    lbf->set_f_Block( f_father );
+   }
+  ProximalUnseen( const ProximalUnseen & ) = delete;
+  ProximalUnseen & operator=( const ProximalUnseen & ) = delete;
+ private:
+  std::vector< LagBFunction * > f_lbfs;
+  Block * f_father;
+ };
+
+}  // end( anonymous namespace )
+
+/*--------------------------------------------------------------------------*/
 
 void PrimalProximalHeur::add_penalty_terms( void )
 {
@@ -1884,6 +1946,8 @@ void PrimalProximalHeur::add_penalty_terms( void )
  // of every sub-Block, using the dictionaries built in initialize(). The
  // update is bundled inside an Observer channel so all the Modification land
  // atomically as one GroupModification.
+
+ ProximalUnseen unseen( v_LBF , f_Block , ! iBCopy );
 
  Index pos   = 0;
  Index index = 0;
@@ -1965,6 +2029,8 @@ void PrimalProximalHeur::remove_penalty_terms( void )
  // coefficients of every sub-Block's inner objective Function, using the
  // dictionaries built in initialize(). Bundled inside an Observer channel
  // like add_penalty_terms().
+
+ ProximalUnseen unseen( v_LBF , f_Block , ! iBCopy );
 
  Index index = 0;
 

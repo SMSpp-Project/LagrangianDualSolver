@@ -1,0 +1,131 @@
+##############################################################################
+################################ makefile ####################################
+##############################################################################
+#                                                                            #
+#   makefile of test (for LagrangianDualSolver)                              #
+#                                                                            #
+#                              Antonio Frangioni                             #
+#                          Dipartimento di Informatica                       #
+#                              Universita' di Pisa                           #
+#                                                                            #
+##############################################################################
+
+# module name
+NAME = LagrangianDualSolver_unit_test partial_solution_test \
+	delta_cutoff_test proximal_inplace_test
+
+# basic directory
+DIR = .
+
+# common flags
+COMMON_SW = -std=c++20 $(SMSppSWERR)
+
+# debug switches
+SW_DEBUG = -g $(SMSppSWDBG) -fno-inline $(COMMON_SW)
+# debug switches with address sanitizer and extra pedantic warning
+SW_DEBUG_ASAN = -g3 $(SMSppSWDBG) -fno-inline $(COMMON_SW) \
+	-fsanitize=undefined -fsanitize=address -fno-omit-frame-pointer \
+	-Wpedantic -Wextra -Wno-unused-parameter
+# production switches
+SW_RELEASE = -O3 $(COMMON_SW) -DNDEBUG
+
+# compiler
+CC = clang++
+
+# default target- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+default: release
+
+# debug target- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+debug: SW = $(SW_DEBUG)
+debug: $(NAME)
+
+# debug_asan target - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+debug_asan: SW = $(SW_DEBUG_ASAN)
+debug_asan: $(NAME)
+
+# release target- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+release: SW = $(SW_RELEASE)
+release: $(NAME)
+
+# clean target- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+clean::
+	rm -f $(DIR)/*.o $(DIR)/*~ $(NAME)
+
+# define & include the necessary modules- - - - - - - - - - - - - - - - - - -
+# if a module is not used in the current configuration, just comment out the
+# corresponding include line
+# each module outputs some macros to be used here:
+# *OBJ is the final object(s) / library
+# *LIB is the external libraries + -L< libdirs >
+# *H   is the list of all include files
+# *INC is the -I< include directories >
+
+# core SMS++
+SMS++SDR = ../../SMS++
+include $(SMS++SDR)/lib/makefile-c
+
+# BundleSolver, which already includes MILPSolver
+BNDSLVSDR = ../../BundleSolver
+include $(BNDSLVSDR)/makefile-s
+
+# LagrangianDualSolver; the plain makefile, since SMS++ and MILPSolver are
+# already there, brought in by BundleSolver
+LgDSLVSDR = ..
+include $(LgDSLVSDR)/makefile
+
+# main module (linking phase) - - - - - - - - - - - - - - - - - - - - - - - -
+
+# object files
+MOBJ =  $(LgDSLVOBJ) $(BNDSLVOBJ) $(SMS++OBJ)
+
+# libraries
+MLIB =  $(LgDSLVLIB) $(BNDSLVLIB) $(SMS++LIB)
+
+$(DIR)/LagrangianDualSolver_unit_test: $(MOBJ) $(DIR)/test.o
+	$(CC) -o $@ $(DIR)/test.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/partial_solution_test: $(MOBJ) $(DIR)/test_partial_solution.o
+	$(CC) -o $@ $(DIR)/test_partial_solution.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/delta_cutoff_test: $(MOBJ) $(DIR)/test_delta_cutoff.o
+	$(CC) -o $@ $(DIR)/test_delta_cutoff.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/proximal_inplace_test: $(MOBJ) $(DIR)/test_proximal_inplace.o
+	$(CC) -o $@ $(DIR)/test_proximal_inplace.o $(MOBJ) $(MLIB) $(SW)
+
+# dependencies: every .o from its .cpp + every recursively included .h- - - -
+
+# include directives
+MINC =  $(SMS++INC) $(BNDSLVINC) $(LgDSLVINC)
+
+# includes
+MH =    $(SMS++H) $(BNDSLVH) $(LgDSLVH)
+
+# compile command
+
+$(DIR)/test.o: $(DIR)/test.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_partial_solution.o: $(DIR)/test_partial_solution.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_delta_cutoff.o: $(DIR)/test_delta_cutoff.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_proximal_inplace.o: $(DIR)/test_proximal_inplace.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+# distclean target- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+distclean: clean
+
+# phony targets - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+.PHONY: debug debug_asan release clean distclean
+
+############################ End of makefile #################################

@@ -989,6 +989,11 @@ void LagrangianDualSolver::set_par( idx_type par , double value )
 void LagrangianDualSolver::set_par( idx_type par , std::string && value )
 {
  switch( par ) {
+  case( Solver::strLogFileName ):
+   // Own the stream here: set_log() also forwards it to the inner solver,
+   // so PPH and Bundle statistics share the same per-instance log.
+   Solver::set_par( par , std::move( value ) );
+   break;
   case( str_LDSlv_ISName ): {
    std::string tval( SMSpp_classname_normalise( std::move( value ) ) );
    if( ISName != tval ) {
@@ -2660,15 +2665,23 @@ void LagrangianDualSolver::add_Modification( sp_Mod & mod )
 
  // a Modification of a component that is with its father has not been seen
  // by the LagBFunction, which is what translates it for the Lagrangian Dual:
- // it is kept for when the component is held again
- if( ( ! v_held.empty() ) && ( ! f_held ) &&
-     ( mod->get_Block() != f_Block ) ) {
-  const auto i = component_of( mod->get_Block() );
+ // it is kept for when the component is held again; a GroupModification
+ // whose Modification concern different components, or some of them none,
+ // as the one of a channel that the father opens on itself, is split, each
+ // of its Modification going where it belongs
+ if( ( ! v_held.empty() ) && ( ! f_held ) ) {
+  const auto i = destination_of( mod.get() );
   if( i < f_nsb ) {
    while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
     ;  // try to acquire lock, spin on failure
    v_missed[ i ].push_back( mod );
    f_mod_lock.clear( std::memory_order_release );  // release lock
+   return;
+   }
+  if( i > f_nsb ) {
+   for( auto sm : std::static_pointer_cast< const GroupModification >(
+						 mod )->sub_Modifications() )
+    add_Modification( sm );
    return;
    }
   }
@@ -2715,6 +2728,31 @@ void set_father( Block * b , Block * father , bool isthere )
  }
 
 }  // end( anonymous namespace )
+
+/*--------------------------------------------------------------------------*/
+
+LagrangianDualSolver::Index LagrangianDualSolver::destination_of(
+					     const Modification * mod ) const
+{
+ const auto gmod = dynamic_cast< const GroupModification * >( mod );
+ if( ! gmod )
+  return( component_of( mod->get_Block() ) );
+
+ auto d = Inf< Index >();  // no Modification seen yet
+ for( const auto & sm : gmod->sub_Modifications() ) {
+  const auto ds = destination_of( sm.get() );
+  if( ds > f_nsb )
+   return( ds );
+  if( d == Inf< Index >() )
+   d = ds;
+  else
+   if( d != ds )
+    return( f_nsb + 1 );
+  }
+
+ return( d == Inf< Index >() ? f_nsb : d );
+
+ }  // end( LagrangianDualSolver::destination_of )
 
 /*--------------------------------------------------------------------------*/
 
