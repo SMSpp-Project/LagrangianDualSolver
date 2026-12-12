@@ -5,8 +5,9 @@
 # inner Solver is ProbeCDASolver, defined by the tester: it solves nothing,
 # and at each compute() it records the Lagrangian Dual it is handed, i.e.,
 # the coefficient and the sign constraint of each Lagrangian multiplier in
-# the Objective and its Lagrangian term in the first component; every other
-# parameter takes its default value.
+# the Objective and its Lagrangian term in the first component, as they are
+# without the scaling of the relaxed constraints (intRowScaling 0, which
+# BSPar-scale.txt changes); every other parameter takes its default value.
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -16,10 +17,10 @@ ComputeConfig # exact type of the Configuration object
 0  # f_diff == 0 ==> all non-provided parameters are set to the default value
    # f_diff == 1 ==> all non-provided parameters are not changed
 
-0  # number of integer parameters
+1  # number of integer parameters
 
 # now all the integer parameters
-# [none]
+intRowScaling  0  # no scaling of the relaxed constraints
 
 0  # number of double parameters
 
