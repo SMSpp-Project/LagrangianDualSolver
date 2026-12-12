@@ -556,7 +556,7 @@ public:
   *   solution to read.
   *
   * The factors are computed in set_Block(), and a relaxed constraint added
-  * later has \f$ \alpha_i = 1 \f$. Default 0. */
+  * later has \f$ \alpha_i = 1 \f$. Default 1, the structural scaling. */
 
  intRowScalingIter ,
  ///< iterations of the inner Solver between the checks of the scaling
@@ -1906,7 +1906,7 @@ public:
     1 , // intSparseLagPairs (default on; sparse path is bit-equivalent
         //                   to dense and unlocks DoEasy=1 in LDS)
     0 , // intRecursive (default off: the children are the components)
-    0 , // intRowScaling (default off: no scaling)
+    1 , // intRowScaling (default: the structural scaling)
    50 , // intRowScalingIter
    };
 

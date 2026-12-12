@@ -65,6 +65,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `intRowScaling` of `LagrangianDualSolver` is 1 by default, the structural
+  scaling of the relaxed constraints: the dual bound and the duals written
+  back are the same, while the multipliers that the inner `Solver` sees
+  are of similar size across families of constraints of very different
+  size; with the diagonal metric that `BundleSolver` updates by itself
+  (`intMetricUpd`) it is what solves the most instances of the Lagrangian
+  dual of the fixed-charge network design problem. 0 gives the previous
+  behaviour
+
 - `intMaxThread` of `PrimalProximalHeur` follows the convention of
   `ThinComputeInterface`: it counts the threads of the consensus recovery
   with the calling one, where it counted them besides it (k now gives the
