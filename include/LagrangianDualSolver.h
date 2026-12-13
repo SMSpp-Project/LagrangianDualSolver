@@ -568,7 +568,12 @@ public:
   *   solution to read.
   *
   * The factors are computed in set_Block(), and a relaxed constraint added
-  * later has \f$ \alpha_i = 1 \f$. Default 1, the structural scaling. */
+  * later has \f$ \alpha_i = 1 \f$. Before each compute() of the inner
+  * Solver they are given to it as the scales of its Variable, if it has
+  * the parameter vdblStopScale [see BundleSolver::vdblStopScale], so that
+  * its stopping tests measure the subgradient in the multipliers of the
+  * rows as they are, and stop at the same accuracy whatever the factors.
+  * Default 1, the structural scaling. */
 
  intRowScalingIter ,
  ///< iterations of the inner Solver between the checks of the scaling
@@ -2565,6 +2570,13 @@ FRowConstraint * constraint_with_index( Index i ) {
  * the multipliers, according to intRowScaling. */
 
  void compute_row_scales( void );
+
+/*--------------------------------------------------------------------------*/
+/* Gives the inner Solver the factors of the rows as the scales of its
+ * Variable in the stopping tests, if it has the parameter vdblStopScale
+ * [see BundleSolver::vdblStopScale]; empty if no row is scaled. */
+
+ void pass_row_scales( void );
 
 /*--------------------------------------------------------------------------*/
 /* The Lagrangian variables, the static ones first and then the dynamic

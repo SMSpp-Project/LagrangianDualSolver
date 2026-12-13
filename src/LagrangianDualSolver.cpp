@@ -1277,6 +1277,7 @@ int LagrangianDualSolver::compute( bool changedvars )
     break;
    InnerSolver->set_par( intMaxIter , chunk );
    InnerSolver->set_par( dblMaxTime , time_left() );
+   pass_row_scales();
    res = InnerSolver->compute( changedvars );
    changedvars = false;
    done += chunk;
@@ -1303,14 +1304,17 @@ int LagrangianDualSolver::compute( bool changedvars )
   if( ( res == kStopIter ) && ( done < maxit ) ) {
    InnerSolver->set_par( intMaxIter , maxit - done );
    InnerSolver->set_par( dblMaxTime , time_left() );
+   pass_row_scales();
    res = InnerSolver->compute( changedvars );
    }
   InnerSolver->set_par( intMaxIter , maxit );
   InnerSolver->set_par( dblMaxTime , maxtime );
   }
 
- if( res == kUnEval )
+ if( res == kUnEval ) {
+  pass_row_scales();
   res = InnerSolver->compute( changedvars );
+  }
 
  if( ( RowScaling == 6 ) && ( ! f_row_file ) && ( ! RowScaleFile.empty() ) )
   write_row_duals();
@@ -3751,6 +3755,25 @@ void LagrangianDualSolver::process_outstanding_Modification( void )
  // and now, finally, all is done- - - - - - - - - - - - - - - - - - - - - - -
   
  }  // end( LagrangianDualSolver::process_outstanding_Modification )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::pass_row_scales( void )
+{
+ // the stopping tests of the inner Solver measure z* in the multipliers of
+ // the rows as they are, those of the scaled rows being the factors times
+ // its Variable, which are taken in the order of multipliers()
+ const auto par = InnerSolver->vdbl_par_str2idx( "vdblStopScale" );
+ if( par == Inf< idx_type >() )
+  return;
+
+ std::vector< double > sc;
+ if( std::any_of( v_row_scale.begin() , v_row_scale.end() ,
+		  []( double a ) { return( a != 1 ); } ) )
+  sc = v_row_scale;
+ InnerSolver->set_par( par , std::move( sc ) );
+
+ }  // end( LagrangianDualSolver::pass_row_scales )
 
 /*--------------------------------------------------------------------------*/
 
