@@ -74,14 +74,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dual of the fixed-charge network design problem. 0 gives the previous
   behaviour
 
-- before each `compute()` of the inner `Solver`, `LagrangianDualSolver` gives
-  it the factors of the scaled rows as `vdblStopScale`, if it has the
-  parameter (`BundleSolver` does), so that its stopping tests measure the
-  subgradient in the multipliers of the rows as they are and stop at the
-  same accuracy whatever the scaling: with the factors of `intRowScaling` 1
-  and `dbltStar` 1e3 they stopped `MMCFBlock_test` on p35 and on Mnetgen
-  64-4-4 at a gap of 1e-4 to 6e-4 instead of 1e-5
-
 - `intMaxThread` of `PrimalProximalHeur` follows the convention of
   `ThinComputeInterface`: it counts the threads of the consensus recovery
   with the calling one, where it counted them besides it (k now gives the
