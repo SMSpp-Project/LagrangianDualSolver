@@ -133,6 +133,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the inner `Solver`, e.g., -INF with `kInfeasible` for a minimization
   when the `BundleSolver` had stopped with no evaluation
 
+- `PrimalProximalHeur::compute()` and
+  `LagrangianDualRelaxationSolver::compute()` return `kOK` when the best
+  feasible solution is within `dblRelAcc` of the bound and the Lagrangian Dual
+  has stopped with `kLowPrecision` (e.g., on an inexact oracle), whose bound is
+  valid all the same: they returned `kLowPrecision`, and the node of a
+  Branch-and-Bound was not taken as solved
+
 - while the components are with their father, a `GroupModification` that
   bunches up the changes of several of them, or of them and of the father,
   as the one of a channel the father opens on itself, is split, each change
