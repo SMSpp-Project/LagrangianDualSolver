@@ -123,7 +123,7 @@ void PrimalProximalHeur::set_Block( Block * block )
  // and the inner Solver from the multipliers; compute() then has none
  f_Warmed = f_WarmAtSet = false;
  if( block && WarmOnce && ( ! WarmStartBSC.empty() ) ) {
-  auto warmstart = new_aux_solver( WarmStartBSC );
+  auto warmstart = new_warm_start_solver();
   warmstart->set_Block( block );
   warmstart->compute( false );
   if( warmstart->has_dual_solution() )
@@ -695,7 +695,7 @@ int PrimalProximalHeur::compute( bool changedvars )
    *f_log << "PrimalProximalHeur::compute: solving the relaxation"
           << std::endl;
 
-  auto warmstart = new_aux_solver( WarmStartBSC );
+  auto warmstart = new_warm_start_solver();
   warmstart->set_Block( f_Block );
   const bool ran = give_time_left( warmstart );
   if( ran )
@@ -1081,7 +1081,13 @@ int PrimalProximalHeur::compute( bool changedvars )
     // Dual), which closes the gap: it is recorded by its true cost. Its
     // binary Variable are integral to within 1e-6 only, and the rows of a
     // Block summing many of them would see a violation that is not there,
-    // hence they are rounded before the rows are checked
+    // hence they are rounded before the rows are checked. The continuous
+    // Variable keep the dust of the linearizations weighted next to nothing
+    // in the combination (say, a positive value where the binary one that
+    // allows it is 0), which may fail the check by far less than the
+    // accuracy of the Lagrangian Dual: then the point, binary Variable
+    // fixed at their rounded values, is passed to the primal recovery [see
+    // strRecoveryBSC], which completes the continuous ones
     if( conv && is_integer_solution() ) {
      const auto n_sub = f_Block->get_number_nested_Blocks();
      for( Index index = 0 ; index < n_sub ; ++index )
@@ -1089,10 +1095,17 @@ int PrimalProximalHeur::compute( bool changedvars )
        const auto var = idx_to_var_sbi1[ index ][ ivar ].second;
        var->set_value( std::round( var->get_value() ) );
        }
+     bool recorded = false;
      if( is_physical_feasible() )
       if( const double value = solution_value() ;
-	  is_recovered_feasible( value ) )
+	  is_recovered_feasible( value ) ) {
        record_feasible( value );
+       recorded = true;
+       }
+     double rec_cost;
+     if( ( ! recorded ) && recover_primal( rec_cost ) &&
+	 is_recovered_feasible( rec_cost ) )
+      record_feasible( rec_cost );
      }
     const auto n_sub = f_Block->get_number_nested_Blocks();
     Index kvar = 0;
@@ -1327,7 +1340,7 @@ static std::filesystem::path installed_data_dir( void )
 
 /*--------------------------------------------------------------------------*/
 
-CDASolver * PrimalProximalHeur::new_aux_solver( const std::string & cfgname )
+Solver * PrimalProximalHeur::new_aux_solver( const std::string & cfgname )
 {
  // the file is looked for where it is given, i.e., after the filename
  // prefix of all Configuration if it is relative, which is where
@@ -1376,12 +1389,13 @@ CDASolver * PrimalProximalHeur::new_aux_solver( const std::string & cfgname )
                            ) );
   }
 
- auto slvr = dynamic_cast< CDASolver * >(
-                            Solver::new_Solver( bsc->get_SolverName( 0 ) ) );
- if( ! slvr ) {
+ Solver * slvr;
+ try {
+  slvr = Solver::new_Solver( bsc->get_SolverName( 0 ) );
+  }
+ catch( ... ) {
   delete bsc;
-  throw( std::runtime_error( "PrimalProximalHeur::new_aux_solver: the Solver"
-                             " in " + cfgfile + " is not a CDASolver" ) );
+  throw;
   }
 
  if( bsc->num_ComputeConfig() > 0 )
@@ -1392,6 +1406,23 @@ CDASolver * PrimalProximalHeur::new_aux_solver( const std::string & cfgname )
  return( slvr );
 
  }  // end( PrimalProximalHeur::new_aux_solver )
+
+/*--------------------------------------------------------------------------*/
+
+CDASolver * PrimalProximalHeur::new_warm_start_solver( void )
+{
+ auto slvr = new_aux_solver( WarmStartBSC );
+ auto cda = dynamic_cast< CDASolver * >( slvr );
+ if( ! cda ) {
+  delete slvr;
+  throw( std::runtime_error( "PrimalProximalHeur::new_warm_start_solver: the"
+                             " Solver in " + WarmStartBSC +
+                             " is not a CDASolver" ) );
+  }
+
+ return( cda );
+
+ }  // end( PrimalProximalHeur::new_warm_start_solver )
 
 /*--------------------------------------------------------------------------*/
 

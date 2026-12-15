@@ -83,6 +83,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   holds the code that it had, with the same results; the candidates, the
   evaluation of a child and the `LagrangianChange` of the children stay in
   it
+- the Solver of `strRecoveryBSC` of `PrimalProximalHeur` may be any
+  Solver, since only its primal solution is read; that of
+  `strWarmStartBSC`, whose dual solution starts the multipliers, must still
+  be a `CDASolver`
 
 - `intMaxThread` of `PrimalProximalHeur` follows the convention of
   `ThinComputeInterface`: it counts the threads of the consensus recovery
@@ -175,6 +179,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   has stopped with `kLowPrecision` (e.g., on an inexact oracle), whose bound is
   valid all the same: they returned `kLowPrecision`, and the node of a
   Branch-and-Bound was not taken as solved
+- an integral convexified solution of `PrimalProximalHeur` that fails the
+  feasibility check once its binary variables are rounded is passed to the
+  primal recovery of `strRecoveryBSC`, binaries fixed, instead of being
+  discarded: the linearizations weighted next to nothing leave a dust on the
+  continuous variables (e.g., a rate on an arc that is not used) far below
+  the accuracy of the Lagrangian Dual, and a node of a Branch-and-Bound whose
+  bound was already the optimum stayed unresolved for it
 
 - while the components are with their father, a `GroupModification` that
   bunches up the changes of several of them, or of them and of the father,
