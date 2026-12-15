@@ -24,6 +24,8 @@
 
 #include <cmath>
 
+#include "BlockInspection.h"
+
 #include "BlockSolverConfig.h"
 
 #include "LagrangianDualSolver.h"
@@ -404,6 +406,36 @@ void LagrangianDualSolver::set_Block( Block * block )
 
  NumVar = 0;
 
+ // a relaxed cone would need a multiplier in the dual cone, which the
+ // Lagrangian dual does not have: it is refused by name
+ auto refuse_cone = []( const BaseGroup & group ) {
+  if( inspection::cone_kind_of( group ) < 0 )
+   return;
+  // an empty group of a cone of the core is named by its type, which is
+  // all that cone_kind_of() reads there
+  std::string name;
+  if( group.get_num_elements() )
+   name = static_cast< const ConeConstraint * >(
+				    group.get_Constraint( 0 ) )->cone_name();
+  else
+   switch( inspection::cone_kind_of( group ) ) {
+    case( ConeConstraint::eSOCone ):
+     name = SOConeConstraint().cone_name();
+     break;
+    case( ConeConstraint::eRotatedSOCone ):
+     name = RotatedSOConeConstraint().cone_name();
+     break;
+    case( ConeConstraint::eExpCone ):
+     name = ExponentialConeConstraint().cone_name();
+     break;
+    default:
+     name = PowerConeConstraint().cone_name();
+    }
+  throw( std::invalid_argument( "LagrangianDualSolver::set_Block: a " +
+				name + " (a ConeConstraint) of the relaxed "
+				"Block cannot be dualized" ) );
+  };
+
  // count and check the static FRowConstraint - - - - - - - - - - - - - - - -
  // meanwhile construct the static dictionaries
 
@@ -426,6 +458,7 @@ void LagrangianDualSolver::set_Block( Block * block )
   for( const auto & group : rb->get_static_constraint_groups() ) {
    if( ! group )
     continue;
+   refuse_cone( *group );
 
    // the group gives its elements one run of contiguous ones at a time,
    // which is what the dictionaries record: the addresses of two arrays of
@@ -452,6 +485,7 @@ void LagrangianDualSolver::set_Block( Block * block )
   for( const auto & group : rb->get_dynamic_constraint_groups() ) {
    if( ! group )
     continue;
+   refuse_cone( *group );
    if( ! group->elements_are< FRowConstraint >() )
     throw( std::invalid_argument(
       "LagrangianDualSolver: dynamic constraint not a FRowConstraint" ) );

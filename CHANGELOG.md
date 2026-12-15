@@ -51,6 +51,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the message of `set_Block()` for a `ConeConstraint` of the relaxed
+  `Block`, which was refused as a static or dynamic Constraint that is not
+  a `FRowConstraint`, now names the cone, whose multiplier would lie in the
+  dual cone
+
 - `intMaxThread` of `PrimalProximalHeur` follows the convention of
   `ThinComputeInterface`: it counts the threads of the consensus recovery
   with the calling one, where it counted them besides it (k now gives the
