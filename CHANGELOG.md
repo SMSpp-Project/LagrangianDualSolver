@@ -95,6 +95,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- a change of a relaxed row that carries a `Variable` of a component, e.g.,
+  of an easy component that the inner `BundleSolver` keeps in its master
+  between two `compute()`, no longer throws "Variable belonging to wrong
+  Block": the component of the `Variable` is found from the component
+  itself, not by walking its fathers up to the Lagrangian Dual
+
 - while the components are with their father, a `GroupModification` that
   bunches up the changes of several of them, or of them and of the father,
   as the one of a channel the father opens on itself, is split, each change
