@@ -51,6 +51,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the Solver of `strRecoveryBSC` of `PrimalProximalHeur` may be any
+  Solver, since only its primal solution is read; that of
+  `strWarmStartBSC`, whose dual solution starts the multipliers, must still
+  be a `CDASolver`
+
 - `intMaxThread` of `PrimalProximalHeur` follows the convention of
   `ThinComputeInterface`: it counts the threads of the consensus recovery
   with the calling one, where it counted them besides it (k now gives the
@@ -94,6 +99,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `GetModuleHandleExW()`, with no test on the operating system
 
 ### Fixed
+
+- an integral convexified solution of `PrimalProximalHeur` that fails the
+  feasibility check once its binary variables are rounded is passed to the
+  primal recovery of `strRecoveryBSC`, binaries fixed, instead of being
+  discarded: the linearizations weighted next to nothing leave a dust on the
+  continuous variables (e.g., a rate on an arc that is not used) far below
+  the accuracy of the Lagrangian Dual, and a node of a Branch-and-Bound whose
+  bound was already the optimum stayed unresolved for it
 
 - while the components are with their father, a `GroupModification` that
   bunches up the changes of several of them, or of them and of the father,

@@ -193,17 +193,25 @@ class PrimalProximalHeur : public LagrangianDualSolver
   /**< The BlockSolverConfig of the Solver that computes the warm start,
    * i.e., the point the Lagrangian multipliers are initialized from. With
    * the empty string, which is the default, no warm start is done and the
-   * multipliers start from wherever set_Block() left them. */
+   * multipliers start from wherever set_Block() left them. The Solver must
+   * be a CDASolver, since its dual solution is what the multipliers start
+   * from. */
 
   strRecoveryBSC ,
   ///< filename of the BlockSolverConfig of the primal recovery
   /**< The BlockSolverConfig of the Solver that solves the restricted
    * problem the primal recovery is, i.e., the one that turns a fractional
-   * point into a feasible solution of the original problem; a Solver that
+   * point into a feasible solution of the original problem; any Solver
+   * will do, since only its primal solution is read, and one that
    * returns kLowPrecision with a solution, as a heuristic does, has
-   * recovered one. With the empty string (or '-' in a text configuration)
-   * there is no primal recovery, and
-   * the only solutions recorded are those the iterations happen to hit. A
+   * recovered one. It is also run on an integral convexified solution [see
+   * get_Lagrangian_convexified_solution()] that, its binary Variable
+   * rounded, fails the feasibility check, so that it may complete the
+   * continuous Variable of a point whose binary ones are right (a Solver
+   * that only repairs the point it is given, with no optimization, may be
+   * all that is needed there). With the empty string (or '-' in a text
+   * configuration) there is no primal recovery, and the only solutions
+   * recorded are those the iterations happen to hit. A
    * relative name is looked for after the filename prefix of the
    * Configuration, then among the data the module installs
    * (share/LagrangianDualSolver, where the default RecoveryCfg.txt is),
@@ -1069,7 +1077,11 @@ class PrimalProximalHeur : public LagrangianDualSolver
   * f_Block, so it cannot interfere with PrimalProximalHeur itself (which is
   * already attached to f_Block); the caller owns it and must delete it. */
 
- CDASolver * new_aux_solver( const std::string & cfgname );
+ Solver * new_aux_solver( const std::string & cfgname );
+
+ /// the Solver of strWarmStartBSC, which must be a CDASolver
+
+ CDASolver * new_warm_start_solver( void );
 
  /// the time kept for the final recovery out of MaxTime [see dblMaxTime]
 
