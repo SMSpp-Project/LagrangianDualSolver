@@ -1219,8 +1219,10 @@ int PrimalProximalHeur::compute( bool changedvars )
  // what is returned says whether the solution found is as accurate as it
  // was required to be, which is what an heuristic can promise: kOK if the
  // gap between it and the valid bound is within RelAcc, kLowPrecision if a
- // solution was found but no such guarantee comes with it
- if( res >= kError )
+ // solution was found but no such guarantee comes with it; an inner
+ // Solver that has stopped short of its own accuracy (kLowPrecision, say,
+ // an inexact oracle) still gives a valid bound, so the gap is measured
+ if( ( res >= kError ) && ( res != kLowPrecision ) )
   return( res );
 
  if( gap_closed() )
