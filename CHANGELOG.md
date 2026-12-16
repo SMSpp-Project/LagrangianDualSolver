@@ -69,10 +69,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scaling of the relaxed constraints: the dual bound and the duals written
   back are the same, while the multipliers that the inner `Solver` sees
   are of similar size across families of constraints of very different
-  size; with the diagonal metric that `BundleSolver` updates by itself
-  (`intMetricUpd`) it is what solves the most instances of the Lagrangian
+  size; with the diagonal metric that `BundleSolver` can update by itself
+  (`intMetricUpd` > 0) it is what solves the most instances of the Lagrangian
   dual of the fixed-charge network design problem. 0 gives the previous
   behaviour
+
+- the message of `set_Block()` for a `ConeConstraint` of the relaxed
+  `Block`, which was refused as a static or dynamic Constraint that is not
+  a `FRowConstraint`, now names the cone, whose multiplier would lie in the
+  dual cone
 
 - `intMaxThread` of `PrimalProximalHeur` follows the convention of
   `ThinComputeInterface`: it counts the threads of the consensus recovery

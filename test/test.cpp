@@ -21,6 +21,10 @@
  *   when it is added as a dynamic row, with either value of
  *   int_LDSlv_NNMult;
  *
+ * - a ConeConstraint of the root, in a static group and in an empty
+ *   dynamic one, which has to be refused when the Solver is attached with
+ *   a message naming the cone (its multiplier would lie in the dual cone);
+ *
  * - changes of the sides that keep the type of a row, sequences whose
  *   intermediate state is ranged included, which change the coefficient of
  *   the multiplier alone;
@@ -85,6 +89,7 @@
 
 #include "AbstractBlock.h"
 #include "BlockSolverConfig.h"
+#include "ConeConstraint.h"
 #include "OneVarConstraint.h"
 #include "CDASolver.h"
 #include "FRealObjective.h"
@@ -464,6 +469,49 @@ static void test_ranged_at_construction( void )
 
  // the Solver that threw is not registered, and the Block is not given
  // back to it: the test leaves both alone
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a ConeConstraint of the root is refused when the Solver is attached,
+/// with a message naming the cone: a second-order cone over the Variable of
+/// the two components in a static group, and an empty dynamic group of
+/// exponential cones, which is refused from the type of its elements
+
+static void test_cone_at_construction( void )
+{
+ // attaches BSPar.txt to b and checks that it is refused with a message
+ // that has name in it
+ auto refused = []( Block * b , const std::string & name ,
+		    const std::string & what ) {
+  std::string msg;
+  try {
+   attach( b , "BSPar.txt" );
+   }
+  catch( const std::invalid_argument & e ) {
+   msg = e.what();
+   }
+  check( ! msg.empty() && b->get_registered_solvers().empty() ,
+	 what + " is accepted when the Solver is attached" );
+  check( msg.empty() || ( msg.find( name ) != std::string::npos ) ,
+	 what + " is refused with the message \"" + msg +
+	 "\", which does not name the " + name );
+  };
+
+ auto b = root( { { 5 , 5 , 1 , 1 } } , false );
+ auto soc = new std::vector< SOConeConstraint >( 1 );
+ ( *soc )[ 0 ].set_affine_map( { var_of( b->get_nested_Block( 0 ) ) ,
+				 var_of( b->get_nested_Block( 1 ) ) } ,
+			       { { 0 , 0 , 1 } , { 1 , 1 , 1 } } , 2 , {} ,
+			       eNoMod );
+ b->add_static_constraint( *soc , "soc" );
+ refused( b , "second-order cone" , "a static second-order cone" );
+ delete b;
+
+ b = root( { { 5 , 5 , 1 , 1 } } , false );
+ b->add_dynamic_constraint( *( new std::list< ExponentialConeConstraint >() ) ,
+			    "exp" );
+ refused( b , "ConeConstraint" , "an empty dynamic group of cones" );
+ delete b;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1132,6 +1180,7 @@ int main( void )
 {
  try {
   test_ranged_at_construction();
+  test_cone_at_construction();
   test_changes_keeping_type( false );
   test_changes_keeping_type( true );
   test_changes_of_type( false );
