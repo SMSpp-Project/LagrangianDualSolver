@@ -335,7 +335,20 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
   *   Lagrangian Dual of both children is solved (without the heuristic),
   *   the chosen one being that with the largest product of the bound
   *   improvements of its children over the node, a child found infeasible
-  *   counting as an infinite improvement;
+  *   counting as an infinite improvement, i.e., the score
+  *   \f[
+  *    s_v = \max \{ L^0_v - L , \delta \} \cdot
+  *          \max \{ L^1_v - L , \delta \}
+  *   \f]
+  *   of StrongBranching [see BranchingRule.h], \f$ L \f$ being the bound
+  *   of the node, \f$ L^0_v \f$ and \f$ L^1_v \f$ those of the two
+  *   children (the improvements taken with the sign of the sense of the
+  *   problem) and \f$ \delta = 10^{-6} \max \{ | L | , 1 \} \f$, the
+  *   product score of
+  *
+  *     T. Achterberg "Constraint Integer Programming" PhD thesis,
+  *     Technische Universitaet Berlin, 2007
+  *
   *
   * - intStrongCands [10]: the number of candidates of eStrongBranching and
   *   of eLearned, which picks the one a model learned from the data of
@@ -346,7 +359,19 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
   * - intBranchEstimate [0]: whether branch_estimates() gives the estimates
   *   of the children of each branch() [see PseudoCosts]: 0 gives none, so
   *   that a best-estimate search orders the nodes by their bounds, and 1
-  *   gives those of the pseudocosts, which are then learned;
+  *   gives those of the pseudocosts, which are then learned: the
+  *   estimate of a child is the bound of the node worsened by
+  *   \f$ \Psi^d_b \delta^d_b + \sum_{v \neq b} \min \{ \Psi^0_v
+  *   \delta^0_v , \Psi^1_v \delta^1_v \} \f$, with \f$ \Psi^d_v \f$ the
+  *   mean worsening per unit of distance observed branching on v in the
+  *   direction d and \f$ \delta^d_v \f$ the distance of v from its
+  *   rounding in that direction [see PseudoCosts in BranchingRule.h],
+  *   which is the best-estimate search of
+  *
+  *     M. Benichou, J.M. Gauthier, P. Girodet, G. Hentges, G. Ribiere,
+  *     O. Vincent "Experiments in mixed-integer linear programming"
+  *     Mathematical Programming 1(1), 76-94, 1971
+  *
   *
   * - intHeurFreq [1]: the heuristic of PrimalProximalHeur (its penalized
   *   iterations and the primal recovery) is run at the first compute()

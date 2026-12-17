@@ -51,6 +51,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the documentation of `LagrangianDualSolver` gives the convexified
+  relaxation it solves as a formula and cites Geoffrion 1974 for it, and
+  says that `int_LDSlv_NNMult` acts on the relaxed inequality rows alone, the
+  multiplier of an equality row being free with either value
+
+- the documentation of `PrimalProximalHeur` writes the proximal term of
+  `dbl_penaltyFactor`, its linearization on the binary variables and the
+  three attempts of the primal recovery as formulae, and says that 0, the
+  default, changes no cost
+
+- the documentation of `LagrangianDualRelaxationSolver` gives the product
+  score of `eStrongBranching` and the estimate of the pseudocosts of
+  `intBranchEstimate` as formulae, with their sources (Achterberg 2007,
+  Benichou et al. 1971), and that of `LagrangianDualRelaxationSolverML`
+  gives its listwise loss as a formula and cites Kingma and Ba 2015 for Adam
+
 - the message of `set_Block()` for a `ConeConstraint` of the relaxed
   `Block`, which was refused as a static or dynamic Constraint that is not
   a `FRowConstraint`, now names the cone, whose multiplier would lie in the

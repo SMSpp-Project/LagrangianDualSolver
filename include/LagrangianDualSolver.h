@@ -374,7 +374,22 @@ namespace SMSpp_di_unipi_it
  * convexification. Hence, if (B) is *not* a convex program (say, some
  * sub-Block has integer variables), the Lagrangian Dual Block is *not*
  * equivalent to (B) but to its "convexified relaxation", which is then the
- * problem actually solved. */
+ * problem actually solved: when the objective and \f$ g \f$ are linear and
+ * \f$ \mathrm{conv}( X^k ) \f$ is a polytope, the value of the Lagrangian
+ * Dual is that of
+ * \f[
+ *   \min / \max \; \Bigl\{ \, c^0 + \sum_{ k \in K } c^k x^k \; : \;
+ *   l \le \sum_{ k \in K } g^k x^k \le u \; , \;
+ *   x^k \in \mathrm{conv}( X^k ) \;\; k \in K \, \Bigr\}
+ * \f]
+ * whenever the latter is feasible, and the convexified solution is optimal
+ * for it, by the classical result of
+ *
+ *   A.M. Geoffrion "Lagrangean relaxation for integer programming"
+ *   Mathematical Programming Study 2, 82-114, 1974
+ *
+ * (the proof in the form that applies here is in chapter 14 of the user
+ * manual). */
 
 class LagrangianDualSolver : public CDASolver
 {
@@ -413,6 +428,11 @@ public:
  ///< if the R3Block has be used for the father block
  
  int_LDSlv_NNMult ,  ///< if Lagrangian multipliers are all >= 0
+ /**< Nonzero (default 1) makes the multiplier of every relaxed inequality
+  * row nonnegative in the Lagrangian Dual, the rows whose multiplier would
+  * be nonpositive entering it multiplied by -1 [see the class]. The
+  * multiplier of an equality row is free with either value, which then
+  * makes no difference for it. */
 
  int_InnerS_WVarSCfg ,  ///< the Configuration for InnerSolver->get_var_sol
 
