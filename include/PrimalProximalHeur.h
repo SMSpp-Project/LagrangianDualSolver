@@ -413,8 +413,8 @@ class PrimalProximalHeur : public LagrangianDualSolver
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// set the string parameters of PrimalProximalHeur
  /** Set the string parameters specific of PrimalProximalHeur, i.e.,
-  * strWarmStartBSC, and call the version of LagrangianDualSolver for the
-  * others. */
+  * strWarmStartBSC and strRecoveryBSC (for which "-" stands for the empty
+  * string), and call the version of LagrangianDualSolver for the others. */
 
  void set_par( idx_type par , std::string && value ) override;
 

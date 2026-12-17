@@ -116,6 +116,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the Doxygen of `PrimalProximalHeur::set_par( string )` lists
+  `strRecoveryBSC`, for which "-" stands for the empty string
+
 - while the components are with their father, a `GroupModification` that
   bunches up the changes of several of them, or of them and of the father,
   as the one of a channel the father opens on itself, is split, each change
