@@ -125,6 +125,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - the Doxygen of `PrimalProximalHeur::set_par( string )` lists
   `strRecoveryBSC`, for which "-" stands for the empty string
+- `get_lb()` and `get_ub()` of `LagrangianDualSolver` and
+  `PrimalProximalHeur` (hence of `LagrangianDualRelaxationSolver`) give the
+  infinity of `Solver.h` after `compute()` returned `kInfeasible` (+INF for
+  a minimization, -INF for a maximization) or `kUnbounded` (the opposite)
+  [see `LagrangianDualSolver::proven_bound()`]; before, they gave the bound
+  of the inner `Solver`, e.g., -INF with `kInfeasible` for a minimization
+  when the `BundleSolver` had stopped with no evaluation
 
 - while the components are with their father, a `GroupModification` that
   bunches up the changes of several of them, or of them and of the father,

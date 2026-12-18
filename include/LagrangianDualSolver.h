@@ -44,6 +44,10 @@
 
 #include <atomic>
 
+#include <cmath>
+
+#include <limits>
+
 #include <unordered_map>
 
 /*--------------------------------------------------------------------------*/
@@ -1477,11 +1481,26 @@ public:
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
- OFValue get_lb( void ) override { return( InnerSolver->get_lb() ); }
+ /// a lower bound on the optimal value of the original problem
+ /** That of the inner Solver, but after compute() has returned kInfeasible
+  * or kUnbounded, when it is the infinity Solver.h asks for whatever the
+  * inner Solver says [see proven_bound()]. */
+
+ OFValue get_lb( void ) override {
+  if( const auto pb = proven_bound( f_status ) ; ! std::isnan( pb ) )
+   return( pb );
+  return( InnerSolver->get_lb() );
+  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// an upper bound on the optimal value of the original problem
+ /** As get_lb(). */
 
- OFValue get_ub( void ) override { return( InnerSolver->get_ub() ); }
+ OFValue get_ub( void ) override {
+  if( const auto pb = proven_bound( f_status ) ; ! std::isnan( pb ) )
+   return( pb );
+  return( InnerSolver->get_ub() );
+  }
 
 /*--------------------------------------------------------------------------*/
 
@@ -2188,6 +2207,20 @@ public:
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------- PROTECTED METHODS -----------------------------*/
+/*--------------------------------------------------------------------------*/
+
+ /// the optimal value of the original problem that status \p st proves
+ /** + INF for a minimization problem and - INF for a maximization one if
+  * \p st is kInfeasible, the opposite if it is kUnbounded, NaN otherwise:
+  * both bounds are then that value [see Solver::get_lb()]. */
+
+ OFValue proven_bound( int st ) const {
+  if( ( st != kInfeasible ) && ( st != kUnbounded ) )
+   return( std::numeric_limits< OFValue >::quiet_NaN() );
+  return( ( ( st == kInfeasible ) != f_max ) ? Inf< OFValue >()
+                                             : - Inf< OFValue >() );
+  }
+
 /*--------------------------------------------------------------------------*/
 
  /// the conditional bound of the Lagrangian Dual Block

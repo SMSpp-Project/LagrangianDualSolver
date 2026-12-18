@@ -449,9 +449,13 @@ class PrimalProximalHeur : public LagrangianDualSolver
   * binary Variable to penalise (in both cases PrimalProximalHeur
   * degenerates into a warm-started LagrangianDualSolver), and the bound of
   * the unpenalized first iteration otherwise, since the inner Solver then
-  * bounds the penalized function. */
+  * bounds the penalized function. After compute() has returned kInfeasible
+  * or kUnbounded, it is the infinity Solver.h asks for [see
+  * LagrangianDualSolver::proven_bound()]. */
 
  OFValue get_lb( void ) override {
+  if( const auto pb = proven_bound( f_status ) ; ! std::isnan( pb ) )
+   return( pb );
   if( f_max )
    return( best_bound );
   return( ( R == 0 ) || ( NumStatVar == 0 ) ?
@@ -461,6 +465,8 @@ class PrimalProximalHeur : public LagrangianDualSolver
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
  OFValue get_ub( void ) override {
+  if( const auto pb = proven_bound( f_status ) ; ! std::isnan( pb ) )
+   return( pb );
   if( ! f_max )
    return( best_bound );
   return( ( R == 0 ) || ( NumStatVar == 0 ) ?
@@ -894,9 +900,13 @@ class PrimalProximalHeur : public LagrangianDualSolver
   * objective for a minimization problem (a lower one for a maximization
   * problem): that of the inner Solver when no proximal penalty is ever
   * applied, as in get_lb(), and other_bound otherwise. It bounds the
-  * relaxation, not the original problem, and it may be infinite. */
+  * relaxation, not the original problem, and it may be infinite; after
+  * compute() has returned kInfeasible or kUnbounded, it is the infinity
+  * that status proves [see LagrangianDualSolver::proven_bound()]. */
 
  OFValue relaxation_other_bound( void ) {
+  if( const auto pb = proven_bound( f_status ) ; ! std::isnan( pb ) )
+   return( pb );
   if( ( R == 0 ) || ( NumStatVar == 0 ) )
    return( f_max ? LagrangianDualSolver::get_lb()
 	         : LagrangianDualSolver::get_ub() );
