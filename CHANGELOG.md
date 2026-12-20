@@ -121,6 +121,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   installed next to it, by Boost.DLL instead of `dladdr()` and
   `GetModuleHandleExW()`, with no test on the operating system
 
+- the makefiles put `LagrangianDualRelaxationSolverML` in the plugin
+  `obj/libLagrangianDualSolverML.so`, as CMake puts it in
+  `LagrangianDualSolverML`, so that the library of the module and whoever
+  links it need no Torch, which is loaded only when that Solver is asked
+  for [see `SMSppSOplugin` in `lib/makefile-shared` of SMS++]
+
 ### Fixed
 
 - with the sub-`Block` as components (`int_LDSlv_iBCopy` 0) shared by several
