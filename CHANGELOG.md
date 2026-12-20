@@ -123,6 +123,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- with the sub-`Block` as components (`int_LDSlv_iBCopy` 0) shared by several
+  `LagrangianDualSolver`, the inner `Solver` of an idle one no longer queue
+  the `Modification` of the Lagrangian costs that another writes there, which
+  they never processed: `compute()` suspends them (un-registered, not
+  deleted) and their own `LagrangianDualSolver` registers them again at its
+  next `compute()` or before being detached; `shared_components_test` checks
+  it
+
 - `compute()` unlocks the `LagrangianDualSolver` when the `Block` cannot be
   locked and when the inner `Solver` throws, putting back first the original
   objective of the sub-`Block` if they are not copied; detaching the

@@ -2780,6 +2780,62 @@ FRowConstraint * constraint_with_index( Index i ) {
 
  void release_components( void );
 
+ /// the inner Solver of each component, which its LagBFunction registered
+ /** Unless the sub-Block are copied, the LagBFunction of each component
+  * registers there the Solver of str_LagBF_BSCfg at its first compute() [see
+  * LagBFunction::set_lazy_inner_BlockSolverConfig()], and they stay there
+  * until this Solver is detached; v_inner_slvr[ i ] are those of
+  * v_component[ i ], found by compute() as the Solver that its call added
+  * there, and v_lbf_slvr[ i ] is the one its LagBFunction uses [see
+  * LagBFunction::intInnrSlvr], nullptr until it is known. Another
+  * LagrangianDualSolver that shares the components suspends them while it
+  * computes [see take_components_over()], so that they do not queue the
+  * Modification of the Lagrangian costs it writes there, which they would
+  * never process if this Solver were not called again. */
+
+ std::vector< std::vector< Solver * > > v_inner_slvr;
+
+ /// the Solver each LagBFunction uses [see v_inner_slvr]
+ std::vector< Solver * > v_lbf_slvr;
+
+ /// whether the Solver of v_inner_slvr are suspended
+ /** That is, un-registered from their components (but not deleted), and
+  * the LagBFunction told that they have no inner Solver, until the next
+  * compute() of this Solver registers them again [see
+  * resume_inner_Solvers()]. */
+
+ bool f_suspended = false;
+
+ /// makes the components ready for a compute() of this Solver
+ /** Suspends the inner Solver of every other LagrangianDualSolver attached
+  * to f_Block that has (some of) the same components, is not copying them
+  * and is not computing [see suspend_inner_Solvers()], resumes the own ones
+  * if they are suspended, and points each LagBFunction to its inner Solver
+  * again, whose position may have changed [see LagBFunction::intInnrSlvr].
+  * With only one such Solver attached to f_Block nothing is done. */
+
+ void take_components_over( void );
+
+ /// un-registers (without deleting) the Solver of v_inner_slvr
+ void suspend_inner_Solvers( void );
+
+ /// registers again the Solver of v_inner_slvr [see f_suspended]
+ /** They are registered after all those of their components, so that the
+  * position of no other Solver changes, and each Solver set_Block()-s
+  * again, i.e., reloads its component. */
+
+ void resume_inner_Solvers( void );
+
+ /// sets intInnrSlvr of each LagBFunction to the position of v_lbf_slvr
+ void point_LagBFunction_to_inner_Solver( void );
+
+ /// records in v_inner_slvr the Solver a call added to the components
+ /** \p before holds, for each component, the Solver it had before the
+  * call; also records in v_lbf_slvr the one each LagBFunction uses. */
+
+ void record_inner_Solvers(
+		   const std::vector< std::vector< Solver * > > & before );
+
  /// the index in v_component of the component \p b is in, if any
  /** Walks up from \p b to f_Block; returns f_nsb if \p b is not inside any
   * component. */

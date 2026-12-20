@@ -892,6 +892,9 @@ void LagrangianDualSolver::set_Block( Block * block )
   v_held.assign( f_nsb , nullptr );
   v_missed.assign( f_nsb , Lst_sp_Mod() );
   v_reweight.assign( f_nsb , false );
+  v_inner_slvr.assign( f_nsb , {} );
+  v_lbf_slvr.assign( f_nsb , nullptr );
+  f_suspended = false;
   f_held = 1;
   release_components();
   }
@@ -1246,6 +1249,18 @@ int LagrangianDualSolver::compute( bool changedvars )
 
  ComponentUnlock unlocked( *this );  // for the LagBFunction to lock them
 
+ // the inner Solver of the components are this Solver's only, and what they
+ // have before the call tells which ones the call adds [see v_inner_slvr]
+ std::vector< std::vector< Solver * > > before;
+ if( ! iBCopy ) {
+  take_components_over();
+  before.resize( f_nsb );
+  for( Index i = 0 ; i < f_nsb ; ++i ) {
+   const auto & rs = v_LBF[ i ]->get_inner_block()->get_registered_solvers();
+   before[ i ].assign( rs.begin() , rs.end() );
+   }
+  }
+
  set_conditional_bound( true );
 
  // an exception of the inner Solver (say, a std::bad_alloc) leaves this
@@ -1260,11 +1275,15 @@ int LagrangianDualSolver::compute( bool changedvars )
    try {
     for( auto lbf : v_LBF )
      lbf->cleanup_inner_objective();
+    record_inner_Solvers( before );
     }
    catch( ... ) {}  // the first exception is the one that tells what failed
   unlock();
   throw;
   }
+
+ if( ! iBCopy )
+  record_inner_Solvers( before );
 
  // if iBCopy == false, bring back the inner Block to its original objective
  // "like if nothing ever happened",
@@ -2199,6 +2218,11 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
  if( ! LagrDual )  // nothing to be cleaned up
   return;          // all done
 
+ // suspended inner Solver are registered again, so that the BlockSolverConfig
+ // that registered them deletes them [see clear_inner_BlockSolverConfig()]
+ if( f_suspended )
+  resume_inner_Solvers();
+
  // the dismantling below starts from the components held, as they were
  // when the Lagrangian Dual was formed; once it is done they are with their
  // fathers for good, hence nothing is held any longer
@@ -2207,6 +2231,8 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
   v_held.clear();
   v_missed.clear();
   v_reweight.clear();
+  v_inner_slvr.clear();
+  v_lbf_slvr.clear();
   f_comp_index.clear();
   f_held = 0;
   }
@@ -2437,6 +2463,110 @@ void LagrangianDualSolver::release_components( void )
   set_father( v_component[ i ] , v_father[ i ] , true );
   }
  }  // end( LagrangianDualSolver::release_components )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::take_components_over( void )
+{
+ if( iBCopy || v_LBF.empty() )
+  return;
+
+ // another Solver sharing a component with this one, if it is idle, stops
+ // listening to it [see v_inner_slvr]
+ const auto shares = [ this ]( const LagrangianDualSolver & o ) {
+  for( auto c : v_component )
+   if( o.f_comp_index.count( c ) )
+    return( true );
+  return( false );
+  };
+
+ bool moved = false;
+ for( auto s : f_Block->get_registered_solvers() )
+  if( auto o = dynamic_cast< LagrangianDualSolver * >( s ) )
+   if( ( o != this ) && ( ! o->iBCopy ) && ( ! o->f_suspended ) &&
+       ( o->f_held == 0 ) && o->LagrDual && shares( *o ) ) {
+    o->suspend_inner_Solvers();
+    moved = true;
+    }
+
+ if( f_suspended )
+  resume_inner_Solvers();
+ else
+  if( moved )
+   point_LagBFunction_to_inner_Solver();
+
+ }  // end( LagrangianDualSolver::take_components_over )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::suspend_inner_Solvers( void )
+{
+ bool any = false;
+ for( Index i = 0 ; i < v_inner_slvr.size() ; ++i ) {
+  if( v_inner_slvr[ i ].empty() )
+   continue;
+  // until they are back, the LagBFunction has no inner Solver, rather than
+  // the one that has taken the place of its own
+  v_LBF[ i ]->set_par( LagBFunction::intInnrSlvr , -1 );
+  auto ib = v_LBF[ i ]->get_inner_block();
+  for( auto s : v_inner_slvr[ i ] )
+   ib->unregister_Solver( s , false );
+  any = true;
+  }
+
+ f_suspended = any;
+
+ }  // end( LagrangianDualSolver::suspend_inner_Solvers )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::resume_inner_Solvers( void )
+{
+ for( Index i = 0 ; i < v_inner_slvr.size() ; ++i ) {
+  auto ib = v_LBF[ i ]->get_inner_block();
+  for( auto s : v_inner_slvr[ i ] )
+   ib->register_Solver( s );
+  }
+
+ f_suspended = false;
+ point_LagBFunction_to_inner_Solver();
+
+ }  // end( LagrangianDualSolver::resume_inner_Solvers )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::point_LagBFunction_to_inner_Solver( void )
+{
+ for( Index i = 0 ; i < v_lbf_slvr.size() ; ++i ) {
+  if( ! v_lbf_slvr[ i ] )
+   continue;
+  const auto & rs = v_LBF[ i ]->get_inner_block()->get_registered_solvers();
+  const auto it = std::find( rs.begin() , rs.end() , v_lbf_slvr[ i ] );
+  if( it != rs.end() )
+   v_LBF[ i ]->set_par( LagBFunction::intInnrSlvr ,
+			int( std::distance( rs.begin() , it ) ) );
+  }
+ }  // end( LagrangianDualSolver::point_LagBFunction_to_inner_Solver )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::record_inner_Solvers(
+		   const std::vector< std::vector< Solver * > > & before )
+{
+ for( Index i = 0 ; ( i < f_nsb ) && ( i < before.size() ) ; ++i ) {
+  const auto & rs = v_LBF[ i ]->get_inner_block()->get_registered_solvers();
+  auto & own = v_inner_slvr[ i ];
+  for( auto s : rs )
+   if( ( std::find( before[ i ].begin() , before[ i ].end() , s ) ==
+	 before[ i ].end() ) &&
+       ( std::find( own.begin() , own.end() , s ) == own.end() ) )
+    own.push_back( s );
+
+  const int k = v_LBF[ i ]->get_int_par( LagBFunction::intInnrSlvr );
+  if( ( k >= 0 ) && ( Index( k ) < rs.size() ) )
+   v_lbf_slvr[ i ] = *std::next( rs.begin() , k );
+  }
+ }  // end( LagrangianDualSolver::record_inner_Solvers )
 
 /*--------------------------------------------------------------------------*/
 
