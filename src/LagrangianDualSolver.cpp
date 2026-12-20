@@ -894,6 +894,7 @@ void LagrangianDualSolver::set_Block( Block * block )
   v_reweight.assign( f_nsb , false );
   v_inner_slvr.assign( f_nsb , {} );
   v_lbf_slvr.assign( f_nsb , nullptr );
+  v_suspended.assign( f_nsb , false );
   f_suspended = false;
   f_held = 1;
   release_components();
@@ -2236,6 +2237,7 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
   v_reweight.clear();
   v_inner_slvr.clear();
   v_lbf_slvr.clear();
+  v_suspended.clear();
   f_comp_index.clear();
   f_held = 0;
   }
@@ -2476,21 +2478,12 @@ void LagrangianDualSolver::take_components_over( void )
 
  // another Solver sharing a component with this one, if it is idle, stops
  // listening to it [see v_inner_slvr]
- const auto shares = [ this ]( const LagrangianDualSolver & o ) {
-  for( auto c : v_component )
-   if( o.f_comp_index.count( c ) )
-    return( true );
-  return( false );
-  };
-
  bool moved = false;
  for( auto s : f_Block->get_registered_solvers() )
   if( auto o = dynamic_cast< LagrangianDualSolver * >( s ) )
-   if( ( o != this ) && ( ! o->iBCopy ) && ( ! o->f_suspended ) &&
-       ( o->f_held == 0 ) && o->LagrDual && shares( *o ) ) {
-    o->suspend_inner_Solvers();
+   if( ( o != this ) && ( ! o->iBCopy ) && ( o->f_held == 0 ) &&
+       o->LagrDual && o->suspend_inner_Solvers( *this ) )
     moved = true;
-    }
 
  if( f_suspended )
   resume_inner_Solvers();
@@ -2502,11 +2495,13 @@ void LagrangianDualSolver::take_components_over( void )
 
 /*--------------------------------------------------------------------------*/
 
-void LagrangianDualSolver::suspend_inner_Solvers( void )
+bool LagrangianDualSolver::suspend_inner_Solvers(
+					   const LagrangianDualSolver & by )
 {
  bool any = false;
  for( Index i = 0 ; i < v_inner_slvr.size() ; ++i ) {
-  if( v_inner_slvr[ i ].empty() )
+  if( v_inner_slvr[ i ].empty() || v_suspended[ i ] ||
+      ( ! by.f_comp_index.count( v_component[ i ] ) ) )
    continue;
   // until they are back, the LagBFunction has no inner Solver, rather than
   // the one that has taken the place of its own
@@ -2514,10 +2509,14 @@ void LagrangianDualSolver::suspend_inner_Solvers( void )
   auto ib = v_LBF[ i ]->get_inner_block();
   for( auto s : v_inner_slvr[ i ] )
    ib->unregister_Solver( s , false );
+  v_suspended[ i ] = true;
   any = true;
   }
 
- f_suspended = any;
+ if( any )
+  f_suspended = true;
+
+ return( any );
 
  }  // end( LagrangianDualSolver::suspend_inner_Solvers )
 
@@ -2526,9 +2525,23 @@ void LagrangianDualSolver::suspend_inner_Solvers( void )
 void LagrangianDualSolver::resume_inner_Solvers( void )
 {
  for( Index i = 0 ; i < v_inner_slvr.size() ; ++i ) {
+  if( ! v_suspended[ i ] )
+   continue;
   auto ib = v_LBF[ i ]->get_inner_block();
   for( auto s : v_inner_slvr[ i ] )
-   ib->register_Solver( s );
+   try {
+    ib->register_Solver( s );
+    }
+   catch( ... ) {
+    // a Solver that set_Block() with ib before failing to load it would
+    // find it already set next time, and stay half-loaded
+    try {
+     s->set_Block( nullptr );
+     }
+    catch( ... ) {}
+    throw;
+    }
+  v_suspended[ i ] = false;
   }
 
  f_suspended = false;

@@ -20,7 +20,11 @@
  * the second computes, so that the second fails if the Solver of the first
  * receive the Modification of its Lagrangian costs; after each compute()
  * the C_i must have the Solver of the one that has just computed, and only
- * them, and after detaching none.
+ * them. Then the first is made to fail while it registers its Solver again
+ * (the TripwireSolver throws in set_Block(), after taking the Block, as a
+ * Solver that fails to load it), and computes again: its TripwireSolver
+ * must then be loaded, not left half-loaded. After detaching, the C_i must
+ * have no Solver.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -70,6 +74,25 @@ class TripwireSolver : public Solver
  /// how many Modification, from now on, make the next one throw
  static int armed;
 
+ /// how many loads, from now on, make the next one throw
+ static int armed_load;
+
+ /// whether the Block was loaded after set_Block() took it
+ bool loaded = false;
+
+ void set_Block( Block * block ) override {
+  const bool same = block && ( block == f_Block );
+  Solver::set_Block( block );  // takes the Block, as a real Solver does
+  if( same )
+   return;
+  loaded = false;
+  if( block && ( armed_load > 0 ) ) {
+   --armed_load;
+   throw( std::bad_alloc() );  // ... and then fails to load it
+   }
+  loaded = ( block != nullptr );
+  }
+
  int compute( bool changedvars = true ) override { return( kOK ); }
 
  void get_var_solution( Configuration * solc = nullptr ) override {}
@@ -86,6 +109,7 @@ class TripwireSolver : public Solver
  };  // end( class( TripwireSolver ) )
 
 int TripwireSolver::armed = 0;
+int TripwireSolver::armed_load = 0;
 
 SMSpp_insert_in_factory_cpp_0( TripwireSolver );
 
@@ -177,6 +201,40 @@ static void test( void )
 	   std::to_string( comp[ i ]->get_registered_solvers().size() ) +
 	   " Solver" );
    }
+
+ // the first registers its Solver again, failing on one of them
+ TripwireSolver::armed_load = 1;
+ bool thrown = false;
+ try {
+  lds[ 0 ]->compute();
+  }
+ catch( const std::bad_alloc & ) {
+  thrown = true;
+  }
+ TripwireSolver::armed_load = 0;
+ check( thrown , "a failed reload does not reach the caller" );
+
+ try {
+  const int status = lds[ 0 ]->compute();
+  check( ( status >= Solver::kOK ) && ( status < Solver::kError ) &&
+	 ( std::abs( lds[ 0 ]->get_lb() - opt ) < 1e-6 ) ,
+	 "after a failed reload LagrangianDualSolver 0 gives " +
+	 std::to_string( lds[ 0 ]->get_lb() ) + ", status " +
+	 std::to_string( status ) );
+  }
+ catch( const std::exception & e ) {
+  check( false , std::string( "after a failed reload LagrangianDualSolver 0 "
+			      "throws " ) + e.what() );
+  }
+ for( int i = 0 ; i < 3 ; ++i ) {
+  const auto & rs = comp[ i ]->get_registered_solvers();
+  check( rs.size() == 2 , "after a failed reload C" + std::to_string( i ) +
+	 " has " + std::to_string( rs.size() ) + " Solver" );
+  for( auto sl : rs )
+   if( auto t = dynamic_cast< TripwireSolver * >( sl ) )
+    check( t->loaded , "after a failed reload the TripwireSolver of C" +
+	   std::to_string( i ) + " is half-loaded" );
+  }
 
  try {
   bsc->apply( root );  // detaches and deletes the Solver

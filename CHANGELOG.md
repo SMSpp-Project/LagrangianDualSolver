@@ -131,7 +131,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   next `compute()` or before being detached, within the part of `compute()`
   that an exception leaves unlocked; `shared_components_test` checks it with
   two different configurations, one of which has a `Solver` that throws on
-  any `Modification` while the other computes
+  any `Modification` while the other computes; only the components that the
+  two share are suspended, and a `Solver` whose reload throws is detached
+  again, so that the next `compute()` reloads it from scratch rather than
+  registering it half-loaded
 
 - `compute()` unlocks the `LagrangianDualSolver` when the `Block` cannot be
   locked and when the inner `Solver` throws, putting back first the original
