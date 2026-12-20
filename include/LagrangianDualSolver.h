@@ -2429,6 +2429,14 @@ FRowConstraint * constraint_with_index( Index i ) {
 /*--------------------------------------------------------------------------*/
 
  Index Block2Index( Block * blck ) {
+  // a component knows its index, also when its father is not the Lagrangian
+  // Dual, e.g., an easy component in the master of the inner Solver
+  if( ! f_comp_index.empty() ) {
+   const auto i = component_of( blck );
+   if( i < f_nsb )
+    return( i );
+   }
+
   for( ;; ) {
    if( auto lbf = dynamic_cast< LagBFunction * >( blck ) ) {
     blck = lbf->get_Observer()->get_Block();
