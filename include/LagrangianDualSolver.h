@@ -1624,13 +1624,13 @@ public:
  *  @{ */
 
  double get_elapsed_time( void ) const override {
-  return( InnerSolver->get_elapsed_time() );
+  return( f_chunk_time + InnerSolver->get_elapsed_time() );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
  long get_elapsed_iterations( void ) const override {
-  return( InnerSolver->get_elapsed_iterations() );
+  return( f_chunk_iter + InnerSolver->get_elapsed_iterations() );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -2801,6 +2801,16 @@ FRowConstraint * constraint_with_index( Index i ) {
 
  /// true once the checks of the dual or group scaling are over
  bool f_rescaled = false;
+
+ /// iterations of the inner Solver in the chunks before the current one
+ /** When compute() runs the inner Solver in chunks [see
+  * compute_in_chunks()], each call of it counts its iterations and its time
+  * from 0: these are those of the calls before the current one, which
+  * get_elapsed_iterations() adds to those of the inner Solver. */
+ long f_chunk_iter = 0;
+
+ /// time of the inner Solver in the chunks before the current one
+ double f_chunk_time = 0;
 
  /// true if the factors of intRowScaling 6 come from strRowScaleFile
  bool f_row_file = false;

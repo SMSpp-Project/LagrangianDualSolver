@@ -1254,6 +1254,9 @@ int LagrangianDualSolver::compute( bool changedvars )
 {
  lock();  // lock the mutex
 
+ f_chunk_iter = 0;  // the count of the iterations and time starts anew
+ f_chunk_time = 0;
+
  bool owned = f_Block->is_owned_by( f_id );
  if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) )
   throw( std::runtime_error(
@@ -1403,6 +1406,9 @@ int LagrangianDualSolver::compute_in_chunks( bool changedvars , int iter ,
   done += chunk;
   if( res != kStopIter )
    break;
+  // counted before check(), which may register the inner Solver again
+  f_chunk_iter += InnerSolver->get_elapsed_iterations();
+  f_chunk_time += InnerSolver->get_elapsed_time();
   if( ! check( changedvars ) )
    break;
   }

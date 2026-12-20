@@ -61,7 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   again and starts from its stability centre in the new space, keeping its
   t if it is a `BundleSolver` (bit 0 of `intRstAlg`). The residuals of
   the easy components of a `BundleSolver` are taken at the solution of its
-  master problem
+  master problem; `get_elapsed_iterations()` and `get_elapsed_time()` count
+  all the calls of the inner `Solver` in a `compute()`, which this and
+  `intRowScaling` 4 and 5 split in chunks
 
 - `intHeurFreq` of `LagrangianDualRelaxationSolver`: the heuristic of
   `PrimalProximalHeur` runs at the first `compute()` and then at one every
