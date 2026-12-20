@@ -1204,9 +1204,11 @@ int LagrangianDualSolver::compute( bool changedvars )
  lock();  // lock the mutex
 
  bool owned = f_Block->is_owned_by( f_id );
- if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) )
+ if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) ) {
+  unlock();
   throw( std::runtime_error(
                        "LagrangianDualSolver: unable to lock the Block" ) );
+  }
 
  // the components are held for as long as the inner Solver runs, and
  // already while the outstanding Modification are processed: those of the
@@ -1245,7 +1247,24 @@ int LagrangianDualSolver::compute( bool changedvars )
  ComponentUnlock unlocked( *this );  // for the LagBFunction to lock them
 
  set_conditional_bound( true );
- auto res = InnerSolver->compute( changedvars );
+
+ // an exception of the inner Solver (say, a std::bad_alloc) leaves this
+ // Solver unlocked and, if iBCopy == false, the components with their
+ // original objective, as the next Solver of their father expects them
+ int res;
+ try {
+  res = InnerSolver->compute( changedvars );
+  }
+ catch( ... ) {
+  if( ! iBCopy )
+   try {
+    for( auto lbf : v_LBF )
+     lbf->cleanup_inner_objective();
+    }
+   catch( ... ) {}  // the first exception is the one that tells what failed
+  unlock();
+  throw;
+  }
 
  // if iBCopy == false, bring back the inner Block to its original objective
  // "like if nothing ever happened",
@@ -2208,12 +2227,14 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
  clear_LD_BlockConfig( keepcfg );
  clear_inner_BlockConfig();
 
- // if necessary put back the sub_Block
+ // if necessary put back the sub_Block; this must not fail, since it is
+ // also what the destructor does: Block::lock() waits for an owner in
+ // another thread, and refuses only when the Block (or one of its sub-Block)
+ // is owned by another entity in this very thread, which therefore cannot be
+ // changing it now, so that in that case the sub-Block are put back without
+ // owning f_Block
  if( ! iBCopy ) {
-  bool owned = f_Block->is_owned_by( f_id );
-  if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) )
-   throw( std::runtime_error(
-                       "LagrangianDualSolver: unable to lock the Block" ) );
+  bool owned = f_Block->is_owned_by( f_id ) || ( ! f_Block->lock( f_id ) );
 
   // remove the sub-Block from the LagBFunction, but do not delete them;
   // rather, re-attach each of them to its original father

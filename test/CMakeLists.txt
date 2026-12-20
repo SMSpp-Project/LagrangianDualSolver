@@ -75,6 +75,22 @@ if (TARGET SMS++::BundleSolver)
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 endif ()
 
+# ----- exception_safety_test ---------------------------------------------- #
+# An exception crossing compute() leaves the Block, the sub-Block and the
+# LagrangianDualSolver as they were: the costs are the original ones, a
+# GRBMILPSolver attached with it solves the Block again, the
+# LagrangianDualSolver solves again and is detached with no exception; it
+# reads BSPar-trip.txt and the files it names from the working directory
+if (TARGET SMS++::BundleSolver)
+    add_executable(exception_safety_test test_exception_safety.cpp)
+    target_link_libraries(exception_safety_test PRIVATE
+                          SMS++::LagrangianDualSolver
+                          SMS++::BundleSolver)
+    add_test(NAME exception_safety_test
+             COMMAND exception_safety_test
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+endif ()
+
 # ----- the label of this module's tests ------------------------------------ #
 
 # The label lets the module CI select exactly the tests exercising this module

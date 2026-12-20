@@ -123,6 +123,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `compute()` unlocks the `LagrangianDualSolver` when the `Block` cannot be
+  locked and when the inner `Solver` throws, putting back first the original
+  objective of the sub-`Block` if they are not copied; detaching the
+  `LagrangianDualSolver` (and its destructor) no longer throws when the
+  `Block` is owned by another entity of the same thread, but puts the
+  sub-`Block` back without owning it
+
 - the Doxygen of `PrimalProximalHeur::set_par( string )` lists
   `strRecoveryBSC`, for which "-" stands for the empty string
 - `get_lb()` and `get_ub()` of `LagrangianDualSolver` and
