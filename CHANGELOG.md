@@ -128,8 +128,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `Modification` of the Lagrangian costs that another writes there, which
   they never processed: `compute()` suspends them (un-registered, not
   deleted) and their own `LagrangianDualSolver` registers them again at its
-  next `compute()` or before being detached; `shared_components_test` checks
-  it
+  next `compute()` or before being detached, within the part of `compute()`
+  that an exception leaves unlocked; `shared_components_test` checks it with
+  two different configurations, one of which has a `Solver` that throws on
+  any `Modification` while the other computes
 
 - `compute()` unlocks the `LagrangianDualSolver` when the `Block` cannot be
   locked and when the inner `Solver` throws, putting back first the original

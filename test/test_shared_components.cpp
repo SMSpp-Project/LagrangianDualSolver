@@ -13,9 +13,14 @@
  *     |- C1    x_1 binary , cost 2
  *     `- C2    x_2 binary , cost 3
  *
- * to which BSPar-share.txt attaches two LagrangianDualSolver, each of which
- * gives each C_i a GRBMILPSolver; they compute three times each, in turn,
- * and then are detached.
+ * to which BSPar-share.txt attaches two LagrangianDualSolver: the first
+ * gives each C_i a GRBMILPSolver and a TripwireSolver, which throws on any
+ * Modification it receives while armed, the second a GRBMILPSolver. They
+ * compute three times each, in turn, the TripwireSolver being armed while
+ * the second computes, so that the second fails if the Solver of the first
+ * receive the Modification of its Lagrangian costs; after each compute()
+ * the C_i must have the Solver of the one that has just computed, and only
+ * them, and after detaching none.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -28,6 +33,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -51,6 +57,37 @@ using namespace SMSpp_di_unipi_it;
 static const double INF = Inf< double >();
 
 static int failures = 0;  // number of failed checks
+
+/*--------------------------------------------------------------------------*/
+/*------------------------- CLASS TripwireSolver ---------------------------*/
+/*--------------------------------------------------------------------------*/
+/// a Solver that solves nothing and throws on a Modification while armed
+
+class TripwireSolver : public Solver
+{
+ public:
+
+ /// how many Modification, from now on, make the next one throw
+ static int armed;
+
+ int compute( bool changedvars = true ) override { return( kOK ); }
+
+ void get_var_solution( Configuration * solc = nullptr ) override {}
+
+ void add_Modification( sp_Mod & mod ) override {
+  if( armed > 0 ) {
+   --armed;
+   throw( std::bad_alloc() );
+   }
+  }
+
+ SMSpp_insert_in_factory_h;
+
+ };  // end( class( TripwireSolver ) )
+
+int TripwireSolver::armed = 0;
+
+SMSpp_insert_in_factory_cpp_0( TripwireSolver );
 
 /*--------------------------------------------------------------------------*/
 
@@ -117,6 +154,8 @@ static void test( void )
   for( int k = 0 ; k < 2 ; ++k ) {
    const std::string what = "round " + std::to_string( round ) + ", " +
                             "LagrangianDualSolver " + std::to_string( k );
+   // the Solver of the first must hear nothing while the second computes
+   TripwireSolver::armed = ( k == 1 ) ? 1000000 : 0;
    try {
     const int status = lds[ k ]->compute();
     check( ( status >= Solver::kOK ) && ( status < Solver::kError ) &&
@@ -127,10 +166,13 @@ static void test( void )
    catch( const std::exception & e ) {
     check( false , what + " throws " + e.what() );
     }
+   TripwireSolver::armed = 0;
 
-   // only the inner Solver of the one that has just computed are there
+   // only the inner Solver of the one that has just computed are there:
+   // two of the first, one of the second
+   const std::size_t own = ( k == 0 ) ? 2 : 1;
    for( int i = 0 ; i < 3 ; ++i )
-    check( comp[ i ]->get_registered_solvers().size() == 1 , what +
+    check( comp[ i ]->get_registered_solvers().size() == own , what +
 	   ": C" + std::to_string( i ) + " has " +
 	   std::to_string( comp[ i ]->get_registered_solvers().size() ) +
 	   " Solver" );

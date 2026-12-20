@@ -1,11 +1,12 @@
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - InnerBSCfg-trip.txt - - - - - - - - - - - - - -
 #
-# The BlockSolverConfig of each sub-Block of test_exception_safety.cpp,
+# The BlockSolverConfig of each sub-Block of test_exception_safety.cpp
+# and of the first LagrangianDualSolver of test_shared_components.cpp,
 # i.e., of the inner Block of each LagBFunction of the Lagrangian Dual
-# [see str_LagBF_BSCfg in BSPar-trip.txt]: a GRBMILPSolver, which the
-# LagBFunction uses, and a TripwireSolver of the tester, which throws on
-# the first Modification it receives once armed.
+# [see str_LagBF_BSCfg in BSPar-trip.txt and BSPar-share.txt]: a
+# GRBMILPSolver, which the LagBFunction uses, and a TripwireSolver of the
+# tester, which throws on a Modification it receives while armed.
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

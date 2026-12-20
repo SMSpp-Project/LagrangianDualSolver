@@ -1252,22 +1252,25 @@ int LagrangianDualSolver::compute( bool changedvars )
  // the inner Solver of the components are this Solver's only, and what they
  // have before the call tells which ones the call adds [see v_inner_slvr]
  std::vector< std::vector< Solver * > > before;
- if( ! iBCopy ) {
-  take_components_over();
-  before.resize( f_nsb );
-  for( Index i = 0 ; i < f_nsb ; ++i ) {
-   const auto & rs = v_LBF[ i ]->get_inner_block()->get_registered_solvers();
-   before[ i ].assign( rs.begin() , rs.end() );
-   }
-  }
 
- set_conditional_bound( true );
-
- // an exception of the inner Solver (say, a std::bad_alloc) leaves this
- // Solver unlocked and, if iBCopy == false, the components with their
- // original objective, as the next Solver of their father expects them
+ // an exception of the inner Solver (say, a std::bad_alloc), or of the
+ // inner Solver of the components when they are registered again [see
+ // take_components_over()], leaves this Solver unlocked and, if iBCopy ==
+ // false, the components with their original objective, as the next Solver
+ // of their father expects them
  int res;
  try {
+  if( ! iBCopy ) {
+   take_components_over();
+   before.resize( f_nsb );
+   for( Index i = 0 ; i < f_nsb ; ++i ) {
+    const auto & rs =
+     v_LBF[ i ]->get_inner_block()->get_registered_solvers();
+    before[ i ].assign( rs.begin() , rs.end() );
+    }
+   }
+
+  set_conditional_bound( true );
   res = InnerSolver->compute( changedvars );
   }
  catch( ... ) {
