@@ -12,7 +12,8 @@
 
 # module name
 NAME = LagrangianDualSolver_unit_test partial_solution_test \
-	delta_cutoff_test proximal_inplace_test
+	delta_cutoff_test proximal_inplace_test exception_safety_test \
+	shared_components_test
 
 # basic directory
 DIR = .
@@ -98,6 +99,12 @@ $(DIR)/delta_cutoff_test: $(MOBJ) $(DIR)/test_delta_cutoff.o
 $(DIR)/proximal_inplace_test: $(MOBJ) $(DIR)/test_proximal_inplace.o
 	$(CC) -o $@ $(DIR)/test_proximal_inplace.o $(MOBJ) $(MLIB) $(SW)
 
+$(DIR)/exception_safety_test: $(MOBJ) $(DIR)/test_exception_safety.o
+	$(CC) -o $@ $(DIR)/test_exception_safety.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/shared_components_test: $(MOBJ) $(DIR)/test_shared_components.o
+	$(CC) -o $@ $(DIR)/test_shared_components.o $(MOBJ) $(MLIB) $(SW)
+
 # dependencies: every .o from its .cpp + every recursively included .h- - - -
 
 # include directives
@@ -118,6 +125,12 @@ $(DIR)/test_delta_cutoff.o: $(DIR)/test_delta_cutoff.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 $(DIR)/test_proximal_inplace.o: $(DIR)/test_proximal_inplace.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_exception_safety.o: $(DIR)/test_exception_safety.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_shared_components.o: $(DIR)/test_shared_components.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 # distclean target- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

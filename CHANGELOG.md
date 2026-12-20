@@ -91,10 +91,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dual of the fixed-charge network design problem. 0 gives the previous
   behaviour
 
+- the documentation of `LagrangianDualSolver` gives the convexified
+  relaxation it solves as a formula and cites Geoffrion 1974 for it, and
+  says that `int_LDSlv_NNMult` acts on the relaxed inequality rows alone, the
+  multiplier of an equality row being free with either value
+
+- the documentation of `PrimalProximalHeur` writes the proximal term of
+  `dbl_penaltyFactor`, its linearization on the binary variables and the
+  three attempts of the primal recovery as formulae, and says that 0, the
+  default, changes no cost
+
+- the documentation of `LagrangianDualRelaxationSolver` gives the product
+  score of `eStrongBranching` and the estimate of the pseudocosts of
+  `intBranchEstimate` as formulae, with their sources (Achterberg 2007,
+  Benichou et al. 1971), and that of `LagrangianDualRelaxationSolverML`
+  gives its listwise loss as a formula and cites Kingma and Ba 2015 for Adam
+
 - the message of `set_Block()` for a `ConeConstraint` of the relaxed
   `Block`, which was refused as a static or dynamic Constraint that is not
   a `FRowConstraint`, now names the cone, whose multiplier would lie in the
   dual cone
+
+- `LagrangianDualRelaxationSolver` chooses the variable to branch upon, runs
+  strong branching, writes `strStrongLog`, learns the pseudocosts and gives
+  the estimates of the children through the `BranchingRule` of SMS++, which
+  holds the code that it had, with the same results; the candidates, the
+  evaluation of a child and the `LagrangianChange` of the children stay in
+  it
 
 - `intMaxThread` of `PrimalProximalHeur` follows the convention of
   `ThinComputeInterface`: it counts the threads of the consensus recovery
@@ -139,6 +162,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `GetModuleHandleExW()`, with no test on the operating system
 
 ### Fixed
+
+- with the sub-`Block` as components (`int_LDSlv_iBCopy` 0) shared by several
+  `LagrangianDualSolver`, the inner `Solver` of an idle one no longer queue
+  the `Modification` of the Lagrangian costs that another writes there, which
+  they never processed: `compute()` suspends them (un-registered, not
+  deleted) and their own `LagrangianDualSolver` registers them again at its
+  next `compute()` or before being detached; `shared_components_test` checks
+  it
+
+- `compute()` unlocks the `LagrangianDualSolver` when the `Block` cannot be
+  locked and when the inner `Solver` throws, putting back first the original
+  objective of the sub-`Block` if they are not copied; detaching the
+  `LagrangianDualSolver` (and its destructor) no longer throws when the
+  `Block` is owned by another entity of the same thread, but puts the
+  sub-`Block` back without owning it
+
+- the Doxygen of `PrimalProximalHeur::set_par( string )` lists
+  `strRecoveryBSC`, for which "-" stands for the empty string
+- `get_lb()` and `get_ub()` of `LagrangianDualSolver` and
+  `PrimalProximalHeur` (hence of `LagrangianDualRelaxationSolver`) give the
+  infinity of `Solver.h` after `compute()` returned `kInfeasible` (+INF for
+  a minimization, -INF for a maximization) or `kUnbounded` (the opposite)
+  [see `LagrangianDualSolver::proven_bound()`]; before, they gave the bound
+  of the inner `Solver`, e.g., -INF with `kInfeasible` for a minimization
+  when the `BundleSolver` had stopped with no evaluation
+- a change of a relaxed row that carries a `Variable` of a component, e.g.,
+  of an easy component that the inner `BundleSolver` keeps in its master
+  between two `compute()`, no longer throws "Variable belonging to wrong
+  Block": the component of the `Variable` is found from the component
+  itself, not by walking its fathers up to the Lagrangian Dual
 
 - while the components are with their father, a `GroupModification` that
   bunches up the changes of several of them, or of them and of the father,

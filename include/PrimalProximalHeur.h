@@ -77,6 +77,28 @@ namespace SMSpp_di_unipi_it
  * LagrangianDualSolver. Feasible integer solutions produced along the
  * way are accumulated and made available through new_var_solution().
  *
+ * In formulae, with \f$ \hat{x} \f$ the proximal center, i.e., the
+ * values that the binary Variable \f$ x \f$ of the sub-Block hold at the
+ * start of the iteration (the convexified solution of the previous one),
+ * and \f$ M \f$ = dbl_penaltyFactor, the term is
+ * \f$ M \| x - \hat{x} \|^2 \f$, and since \f$ x_i^2 = x_i \f$ for
+ * \f$ x_i \in \{ 0 , 1 \} \f$,
+ * \f[
+ *   M \| x - \hat{x} \|^2 = \sum_i M ( 1 - 2 \hat{x}_i ) x_i
+ *                          + M \| \hat{x} \|^2
+ * \f]
+ * on the binary points: the cost \f$ c_i \f$ of each penalized Variable
+ * becomes \f$ c_i + M ( 1 - 2 \hat{x}_i ) \f$, and the constant is left
+ * out. With \f$ M = 0 \f$ (the default) no cost is changed, and the
+ * heuristic is a (warm-started) LagrangianDualSolver followed by the primal
+ * recovery of strRecoveryBSC.
+ *
+ * The primal recovery solves the restricted problem of the Block, the
+ * relaxed rows included, with the penalized binary Variable fixed at their
+ * rounded values; if that is infeasible it is solved again with only the
+ * binary Variable at 1 fixed, and then with none fixed. Each of the three
+ * is a restriction of the Block, so any solution of it is feasible there.
+ *
  * PrimalProximalHeur exposes very few specific parameters of its own;
  * everything else (in particular all the parameters of the inner Solver
  * solving the Lagrangian Dual) is inherited from LagrangianDualSolver. */
@@ -148,9 +170,10 @@ class PrimalProximalHeur : public LagrangianDualSolver
    * trades some quality of the bound for time. Off by default. */
 
   intWarmStartOnce ,
-  ///< run the warm start at the first call to compute() only
+  ///< run the warm start only once, in set_Block()
   /**< If nonzero, the warm start of strWarmStartBSC is run once, in
-   * set_Block(), before the Lagrangian Dual is formed, which then starts
+   * set_Block() (or at the first call to compute(), if the parameter is set
+   * after the Block), before the Lagrangian Dual is formed, which then starts
    * from its duals; the calls to compute() start from the multipliers the
    * previous one left, which is what a branch-and-bound wants, whose nodes
    * after the root are solved from the multipliers of their father. If
@@ -172,6 +195,11 @@ class PrimalProximalHeur : public LagrangianDualSolver
  enum dbl_par_type_PPH {
 
   dbl_penaltyFactor = dblLastLDSlvPar ,  ///< PPH quadratic penalty factor
+ /**< The \f$ M \f$ of the proximal term \f$ M \| x - \hat{x} \|^2 \f$,
+  * which changes the cost of each penalized binary Variable by
+  * \f$ M ( 1 - 2 \hat{x}_i ) \f$ [see the class]; 0 (the default)
+  * changes nothing, the heuristic being then a LagrangianDualSolver
+  * followed by the primal recovery. */
 
   dblLastPPHPar   ///< first allowed new double parameter for derived classes
                   /**< Convenience value for easily allow derived classes
@@ -361,8 +389,9 @@ class PrimalProximalHeur : public LagrangianDualSolver
   * see the comments to set_ComputeConfig() for details). The PPH-specific
   * double parameters are:
   *
-  * - dbl_penaltyFactor [0]: factor for the quadratic proximal term added
-  *                          to the inner objective to force integrality.
+  * - dbl_penaltyFactor [0]: the factor \f$ M \f$ of the proximal term
+  *   \f$ M \| x - \hat{x} \|^2 \f$ added to the inner objective [see
+  *   the class]; 0 adds none.
   *
   * - dblFAccSol [1e-6]: maximum relative constraint violation of a saved
   *   primal. Both physical feasibility and relaxed coupling rows are
@@ -384,8 +413,8 @@ class PrimalProximalHeur : public LagrangianDualSolver
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// set the string parameters of PrimalProximalHeur
  /** Set the string parameters specific of PrimalProximalHeur, i.e.,
-  * strWarmStartBSC, and call the version of LagrangianDualSolver for the
-  * others. */
+  * strWarmStartBSC and strRecoveryBSC (for which "-" stands for the empty
+  * string), and call the version of LagrangianDualSolver for the others. */
 
  void set_par( idx_type par , std::string && value ) override;
 
@@ -420,9 +449,13 @@ class PrimalProximalHeur : public LagrangianDualSolver
   * binary Variable to penalise (in both cases PrimalProximalHeur
   * degenerates into a warm-started LagrangianDualSolver), and the bound of
   * the unpenalized first iteration otherwise, since the inner Solver then
-  * bounds the penalized function. */
+  * bounds the penalized function. After compute() has returned kInfeasible
+  * or kUnbounded, it is the infinity Solver.h asks for [see
+  * LagrangianDualSolver::proven_bound()]. */
 
  OFValue get_lb( void ) override {
+  if( const auto pb = proven_bound( f_status ) ; ! std::isnan( pb ) )
+   return( pb );
   if( f_max )
    return( best_bound );
   return( ( R == 0 ) || ( NumStatVar == 0 ) ?
@@ -432,6 +465,8 @@ class PrimalProximalHeur : public LagrangianDualSolver
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
  OFValue get_ub( void ) override {
+  if( const auto pb = proven_bound( f_status ) ; ! std::isnan( pb ) )
+   return( pb );
   if( ! f_max )
    return( best_bound );
   return( ( R == 0 ) || ( NumStatVar == 0 ) ?
@@ -865,9 +900,13 @@ class PrimalProximalHeur : public LagrangianDualSolver
   * objective for a minimization problem (a lower one for a maximization
   * problem): that of the inner Solver when no proximal penalty is ever
   * applied, as in get_lb(), and other_bound otherwise. It bounds the
-  * relaxation, not the original problem, and it may be infinite. */
+  * relaxation, not the original problem, and it may be infinite; after
+  * compute() has returned kInfeasible or kUnbounded, it is the infinity
+  * that status proves [see LagrangianDualSolver::proven_bound()]. */
 
  OFValue relaxation_other_bound( void ) {
+  if( const auto pb = proven_bound( f_status ) ; ! std::isnan( pb ) )
+   return( pb );
   if( ( R == 0 ) || ( NumStatVar == 0 ) )
    return( f_max ? LagrangianDualSolver::get_lb()
 	         : LagrangianDualSolver::get_ub() );
@@ -905,7 +944,7 @@ class PrimalProximalHeur : public LagrangianDualSolver
  bool RecMIPStart = false;  ///< give the primal recovery a MIP start
  bool PenConstrBins = false;  ///< penalize the binaries only in Constraint
  bool NoRecIfFeas = false;    ///< skip the recovery if the point is feasible
- bool WarmOnce = false;       ///< the warm start at the first compute() only
+ bool WarmOnce = false;       ///< warm start only once [see intWarmStartOnce]
  bool f_Warmed = false;       ///< the warm start ran since set_Block()
  bool f_WarmAtSet = false;    ///< set_Block() did it, compute() not yet run
  bool f_NoHeur = false;  ///< only the Lagrangian Dual of the original one
@@ -1100,10 +1139,13 @@ class PrimalProximalHeur : public LagrangianDualSolver
   * RecoveryCfg.txt, which enforces the coupling constraints: its optimum is
   * a genuinely feasible completion of the integer point. On success returns
   * true, writes the completion cost in \p cost and leaves the completion in
-  * the Variables of f_Block (so that a Solution snapshot picks it up); if
+  * the Variables of f_Block (so that a Solution snapshot picks it up). If
   * the restricted problem is infeasible (the integer point admits no
-  * feasible completion) returns false. The fixing is done with eNoMod and
-  * undone before returning, so it is invisible to any other Solver. */
+  * feasible completion), it is solved again with only the binary Variables
+  * at 1 fixed, and then with none fixed; each of these problems is still a
+  * restriction of the original one, and false is returned only if the last
+  * one has no solution either. The fixing is done with eNoMod and undone
+  * before returning, so it is invisible to any other Solver. */
 
  bool recover_primal( double & cost );
 

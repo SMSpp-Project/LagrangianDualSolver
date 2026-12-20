@@ -545,6 +545,7 @@ int PrimalProximalHeur::compute( bool changedvars )
   }
 
  lock();  // lock the Solver mutex
+ f_status = kUnEval;  // the bounds are not yet those of a proof
 
  auto elapsed = [ this ]() -> double {
   const std::chrono::duration< double > el =
@@ -1148,7 +1149,7 @@ int PrimalProximalHeur::compute( bool changedvars )
  // since the inner Solver solves the dual of the original Block, swap
  // unbounded and infeasible return codes back to the original sense
  if( res == kUnbounded ) {
-  res = kInfeasible;
+  f_status = res = kInfeasible;
   LOG_VERB( 2 )
    *f_log << "PrimalProximalHeur::compute: INFEASIBLE, iters = "
           << ( iters - 1 ) << std::endl;
@@ -1156,7 +1157,7 @@ int PrimalProximalHeur::compute( bool changedvars )
   return( res );
   }
  if( res == kInfeasible ) {
-  res = kUnbounded;
+  f_status = res = kUnbounded;
   LOG_VERB( 2 )
    *f_log << "PrimalProximalHeur::compute: UNBOUNDED, iters = "
           << ( iters - 1 ) << std::endl;

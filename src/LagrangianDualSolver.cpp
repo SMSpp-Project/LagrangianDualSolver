@@ -907,6 +907,9 @@ void LagrangianDualSolver::set_Block( Block * block )
   v_held.assign( f_nsb , nullptr );
   v_missed.assign( f_nsb , Lst_sp_Mod() );
   v_reweight.assign( f_nsb , false );
+  v_inner_slvr.assign( f_nsb , {} );
+  v_lbf_slvr.assign( f_nsb , nullptr );
+  f_suspended = false;
   f_held = 1;
   release_components();
   }
@@ -1258,9 +1261,11 @@ int LagrangianDualSolver::compute( bool changedvars )
  f_chunk_time = 0;
 
  bool owned = f_Block->is_owned_by( f_id );
- if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) )
+ if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) ) {
+  unlock();
   throw( std::runtime_error(
                        "LagrangianDualSolver: unable to lock the Block" ) );
+  }
 
  // the components are held for as long as the inner Solver runs, and
  // already while the outstanding Modification are processed: those of the
@@ -1298,54 +1303,85 @@ int LagrangianDualSolver::compute( bool changedvars )
 
  ComponentUnlock unlocked( *this );  // for the LagBFunction to lock them
 
+ // the inner Solver of the components are this Solver's only, and what they
+ // have before the call tells which ones the call adds [see v_inner_slvr]
+ std::vector< std::vector< Solver * > > before;
+ if( ! iBCopy ) {
+  take_components_over();
+  before.resize( f_nsb );
+  for( Index i = 0 ; i < f_nsb ; ++i ) {
+   const auto & rs = v_LBF[ i ]->get_inner_block()->get_registered_solvers();
+   before[ i ].assign( rs.begin() , rs.end() );
+   }
+  }
+
  set_conditional_bound( true );
 
+ // an exception of the inner Solver (say, a std::bad_alloc) leaves this
+ // Solver unlocked and, if iBCopy == false, the components with their
+ // original objective, as the next Solver of their father expects them
  int res = kUnEval;
- if( ( RowScalingGrp > 0 ) && ( ! f_rescaled ) ) {
-  res = compute_group_scaled( changedvars );
-  f_rescaled = true;
-  }
+ try {
+  if( ( RowScalingGrp > 0 ) && ( ! f_rescaled ) ) {
+   res = compute_group_scaled( changedvars );
+   f_rescaled = true;
+   }
 
- // the dual scaling: every intRowScalingIter iterations the candidate
- // factors are computed from the current multipliers, and they replace the
- // current ones, the inner Solver starting anew, when they changed by less
- // than 10% since the previous check and some of them is at least twice
- // or half the current one; the checks go on until 3 scalings, since
- // early multipliers that barely moved say nothing yet
- if( ( ( RowScaling == 4 ) || ( RowScaling == 5 ) ) && ( ! f_rescaled ) &&
-     ( RowScalingIter > 0 ) ) {
-  const auto spread = []( const std::vector< double > & a ,
-			  const std::vector< double > & b ) {
-   double m = 0;
-   for( Index i = 0 ; i < a.size() ; ++i )
-    m = std::max( m , std::abs( std::log( a[ i ] / b[ i ] ) ) );
-   return( m );
-   };
-  std::vector< double > prev;
-  int nscal = 0;
-  res = compute_in_chunks( changedvars , RowScalingIter ,
-			   [ & ]( bool & changed ) {
-   InnerSolver->get_var_solution();  // the multipliers where it stopped
-   auto cand = dual_row_scales();
-   const bool stable = ( ! prev.empty() ) &&
-                       ( spread( cand , prev ) < std::log( 1.1 ) );
-   const bool worth = spread( cand , v_row_scale ) > std::log( 2.0 );
-   if( ! ( stable && worth ) ) {
-    prev = std::move( cand );
-    return( true );
+  // the dual scaling: every intRowScalingIter iterations the candidate
+  // factors are computed from the current multipliers, and they replace the
+  // current ones, the inner Solver starting anew, when they changed by less
+  // than 10% since the previous check and some of them is at least twice
+  // or half the current one; the checks go on until 3 scalings, since
+  // early multipliers that barely moved say nothing yet
+  if( ( ( RowScaling == 4 ) || ( RowScaling == 5 ) ) && ( ! f_rescaled ) &&
+      ( RowScalingIter > 0 ) ) {
+   const auto spread = []( const std::vector< double > & a ,
+ 			  const std::vector< double > & b ) {
+    double m = 0;
+    for( Index i = 0 ; i < a.size() ; ++i )
+     m = std::max( m , std::abs( std::log( a[ i ] / b[ i ] ) ) );
+    return( m );
+    };
+   std::vector< double > prev;
+   int nscal = 0;
+   res = compute_in_chunks( changedvars , RowScalingIter ,
+ 			   [ & ]( bool & changed ) {
+    InnerSolver->get_var_solution();  // the multipliers where it stopped
+    auto cand = dual_row_scales();
+    const bool stable = ( ! prev.empty() ) &&
+                        ( spread( cand , prev ) < std::log( 1.1 ) );
+    const bool worth = spread( cand , v_row_scale ) > std::log( 2.0 );
+    if( ! ( stable && worth ) ) {
+     prev = std::move( cand );
+     return( true );
+     }
+    unregister_inner_Solver();
+    apply_row_scales( cand );
+    register_inner_Solver();
+    changed = true;
+    prev.clear();
+    return( ++nscal < 3 );
+    } );
+   f_rescaled = true;
+   }
+
+  if( res == kUnEval )
+   res = InnerSolver->compute( changedvars );
+  }
+ catch( ... ) {
+  if( ! iBCopy )
+   try {
+    for( auto lbf : v_LBF )
+     lbf->cleanup_inner_objective();
+    record_inner_Solvers( before );
     }
-   unregister_inner_Solver();
-   apply_row_scales( cand );
-   register_inner_Solver();
-   changed = true;
-   prev.clear();
-   return( ++nscal < 3 );
-   } );
-  f_rescaled = true;
+   catch( ... ) {}  // the first exception is the one that tells what failed
+  unlock();
+  throw;
   }
 
- if( res == kUnEval )
-  res = InnerSolver->compute( changedvars );
+ if( ! iBCopy )
+  record_inner_Solvers( before );
 
  if( ( RowScaling == 6 ) && ( ! f_row_file ) && ( ! RowScaleFile.empty() ) )
   write_row_duals();
@@ -2831,6 +2867,11 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
  if( ! LagrDual )  // nothing to be cleaned up
   return;          // all done
 
+ // suspended inner Solver are registered again, so that the BlockSolverConfig
+ // that registered them deletes them [see clear_inner_BlockSolverConfig()]
+ if( f_suspended )
+  resume_inner_Solvers();
+
  // the dismantling below starts from the components held, as they were
  // when the Lagrangian Dual was formed; once it is done they are with their
  // fathers for good, hence nothing is held any longer
@@ -2839,6 +2880,8 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
   v_held.clear();
   v_missed.clear();
   v_reweight.clear();
+  v_inner_slvr.clear();
+  v_lbf_slvr.clear();
   f_comp_index.clear();
   f_held = 0;
   }
@@ -2859,12 +2902,14 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
  clear_LD_BlockConfig( keepcfg );
  clear_inner_BlockConfig();
 
- // if necessary put back the sub_Block
+ // if necessary put back the sub_Block; this must not fail, since it is
+ // also what the destructor does: Block::lock() waits for an owner in
+ // another thread, and refuses only when the Block (or one of its sub-Block)
+ // is owned by another entity in this very thread, which therefore cannot be
+ // changing it now, so that in that case the sub-Block are put back without
+ // owning f_Block
  if( ! iBCopy ) {
-  bool owned = f_Block->is_owned_by( f_id );
-  if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) )
-   throw( std::runtime_error(
-                       "LagrangianDualSolver: unable to lock the Block" ) );
+  bool owned = f_Block->is_owned_by( f_id ) || ( ! f_Block->lock( f_id ) );
 
   // remove the sub-Block from the LagBFunction, but do not delete them;
   // rather, re-attach each of them to its original father
@@ -3072,6 +3117,110 @@ void LagrangianDualSolver::release_components( void )
   set_father( v_component[ i ] , v_father[ i ] , true );
   }
  }  // end( LagrangianDualSolver::release_components )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::take_components_over( void )
+{
+ if( iBCopy || v_LBF.empty() )
+  return;
+
+ // another Solver sharing a component with this one, if it is idle, stops
+ // listening to it [see v_inner_slvr]
+ const auto shares = [ this ]( const LagrangianDualSolver & o ) {
+  for( auto c : v_component )
+   if( o.f_comp_index.count( c ) )
+    return( true );
+  return( false );
+  };
+
+ bool moved = false;
+ for( auto s : f_Block->get_registered_solvers() )
+  if( auto o = dynamic_cast< LagrangianDualSolver * >( s ) )
+   if( ( o != this ) && ( ! o->iBCopy ) && ( ! o->f_suspended ) &&
+       ( o->f_held == 0 ) && o->LagrDual && shares( *o ) ) {
+    o->suspend_inner_Solvers();
+    moved = true;
+    }
+
+ if( f_suspended )
+  resume_inner_Solvers();
+ else
+  if( moved )
+   point_LagBFunction_to_inner_Solver();
+
+ }  // end( LagrangianDualSolver::take_components_over )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::suspend_inner_Solvers( void )
+{
+ bool any = false;
+ for( Index i = 0 ; i < v_inner_slvr.size() ; ++i ) {
+  if( v_inner_slvr[ i ].empty() )
+   continue;
+  // until they are back, the LagBFunction has no inner Solver, rather than
+  // the one that has taken the place of its own
+  v_LBF[ i ]->set_par( LagBFunction::intInnrSlvr , -1 );
+  auto ib = v_LBF[ i ]->get_inner_block();
+  for( auto s : v_inner_slvr[ i ] )
+   ib->unregister_Solver( s , false );
+  any = true;
+  }
+
+ f_suspended = any;
+
+ }  // end( LagrangianDualSolver::suspend_inner_Solvers )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::resume_inner_Solvers( void )
+{
+ for( Index i = 0 ; i < v_inner_slvr.size() ; ++i ) {
+  auto ib = v_LBF[ i ]->get_inner_block();
+  for( auto s : v_inner_slvr[ i ] )
+   ib->register_Solver( s );
+  }
+
+ f_suspended = false;
+ point_LagBFunction_to_inner_Solver();
+
+ }  // end( LagrangianDualSolver::resume_inner_Solvers )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::point_LagBFunction_to_inner_Solver( void )
+{
+ for( Index i = 0 ; i < v_lbf_slvr.size() ; ++i ) {
+  if( ! v_lbf_slvr[ i ] )
+   continue;
+  const auto & rs = v_LBF[ i ]->get_inner_block()->get_registered_solvers();
+  const auto it = std::find( rs.begin() , rs.end() , v_lbf_slvr[ i ] );
+  if( it != rs.end() )
+   v_LBF[ i ]->set_par( LagBFunction::intInnrSlvr ,
+			int( std::distance( rs.begin() , it ) ) );
+  }
+ }  // end( LagrangianDualSolver::point_LagBFunction_to_inner_Solver )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::record_inner_Solvers(
+		   const std::vector< std::vector< Solver * > > & before )
+{
+ for( Index i = 0 ; ( i < f_nsb ) && ( i < before.size() ) ; ++i ) {
+  const auto & rs = v_LBF[ i ]->get_inner_block()->get_registered_solvers();
+  auto & own = v_inner_slvr[ i ];
+  for( auto s : rs )
+   if( ( std::find( before[ i ].begin() , before[ i ].end() , s ) ==
+	 before[ i ].end() ) &&
+       ( std::find( own.begin() , own.end() , s ) == own.end() ) )
+    own.push_back( s );
+
+  const int k = v_LBF[ i ]->get_int_par( LagBFunction::intInnrSlvr );
+  if( ( k >= 0 ) && ( Index( k ) < rs.size() ) )
+   v_lbf_slvr[ i ] = *std::next( rs.begin() , k );
+  }
+ }  // end( LagrangianDualSolver::record_inner_Solvers )
 
 /*--------------------------------------------------------------------------*/
 
