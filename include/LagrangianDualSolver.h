@@ -597,7 +597,10 @@ public:
   *
   * The factors are computed in set_Block(), and a relaxed constraint added
   * later has \f$ \alpha_i = 1 \f$; intRowScalingGrp changes them while
-  * the inner Solver runs. Default 1, the structural scaling. */
+  * the inner Solver runs. Default 0, i.e., no scaling: 1 suits the
+  * Lagrangian dual of network design, where families of constraints have
+  * multipliers of very different size, while on a generic Block it may
+  * make the master problem of a BundleSolver harder. */
 
  intRowScalingIter ,
  ///< iterations of the inner Solver between the checks of the scaling
@@ -2021,7 +2024,7 @@ public:
     1 , // intSparseLagPairs (default on; sparse path is bit-equivalent
         //                   to dense and unlocks DoEasy=1 in LDS)
     0 , // intRecursive (default off: the children are the components)
-    1 , // intRowScaling (default: the structural scaling)
+    0 , // intRowScaling (default: no scaling)
    50 , // intRowScalingIter
     0 , // intRowScalingGrp (default off)
     3 , // intRowScalingGrpIter

@@ -46,7 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the average curvature of the dual function along the multiplier (the
   spread of its breakpoints over the range of its subgradient, read from
   the costs and the bounds of the Variable of the row), with 3 the inverse
-  of the range alone, both normalized to geometric mean 1
+  of the range alone, both normalized to geometric mean 1; 0, the default,
+  is no scaling
 
 - `intRowScalingGrp`, `intRowScalingGrpIter` and `dblRowScalingGrpThr` of
   `LagrangianDualSolver`: the online group scaling, which changes the
@@ -81,15 +82,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a node that it solves
 
 ### Changed
-
-- `intRowScaling` of `LagrangianDualSolver` is 1 by default, the structural
-  scaling of the relaxed constraints: the dual bound and the duals written
-  back are the same, while the multipliers that the inner `Solver` sees
-  are of similar size across families of constraints of very different
-  size; with the diagonal metric that `BundleSolver` can update by itself
-  (`intMetricUpd` > 0) it is what solves the most instances of the Lagrangian
-  dual of the fixed-charge network design problem. 0 gives the previous
-  behaviour
 
 - the documentation of `LagrangianDualSolver` gives the convexified
   relaxation it solves as a formula and cites Geoffrion 1974 for it, and
