@@ -3145,12 +3145,16 @@ FRowConstraint * constraint_with_index( Index i ) {
  /// the Solver each LagBFunction uses [see v_inner_slvr]
  std::vector< Solver * > v_lbf_slvr;
 
- /// whether the Solver of v_inner_slvr are suspended
- /** That is, un-registered from their components (but not deleted), and
-  * the LagBFunction told that they have no inner Solver, until the next
+ /// whether the Solver of v_inner_slvr[ i ] are suspended
+ /** That is, un-registered from v_component[ i ] (but not deleted), and
+  * its LagBFunction told that it has no inner Solver, until the next
   * compute() of this Solver registers them again [see
-  * resume_inner_Solvers()]. */
+  * resume_inner_Solvers()]; only the components shared with the
+  * LagrangianDualSolver that computes are suspended. */
 
+ std::vector< bool > v_suspended;
+
+ /// whether any of v_suspended is true
  bool f_suspended = false;
 
  /// makes the components ready for a compute() of this Solver
@@ -3164,12 +3168,17 @@ FRowConstraint * constraint_with_index( Index i ) {
  void take_components_over( void );
 
  /// un-registers (without deleting) the Solver of v_inner_slvr
- void suspend_inner_Solvers( void );
+ /** Only those of the components that \p by has too; returns true if any
+  * Solver was un-registered. */
+
+ bool suspend_inner_Solvers( const LagrangianDualSolver & by );
 
  /// registers again the Solver of v_inner_slvr [see f_suspended]
  /** They are registered after all those of their components, so that the
   * position of no other Solver changes, and each Solver set_Block()-s
-  * again, i.e., reloads its component. */
+  * again, i.e., reloads its component; a Solver whose reload throws is
+  * detached again [see Solver::set_Block()], so that the next resumption
+  * reloads it from scratch rather than registering it half-loaded. */
 
  void resume_inner_Solvers( void );
 

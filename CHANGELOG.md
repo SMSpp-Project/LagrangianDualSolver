@@ -153,6 +153,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   installed next to it, by Boost.DLL instead of `dladdr()` and
   `GetModuleHandleExW()`, with no test on the operating system
 
+- the makefiles put `LagrangianDualRelaxationSolverML` in the plugin
+  `obj/libLagrangianDualSolverML.so`, as CMake puts it in
+  `LagrangianDualSolverML`, so that the library of the module and whoever
+  links it need no Torch, which is loaded only when that Solver is asked
+  for [see `SMSppSOplugin` in `lib/makefile-shared` of SMS++]
+
 ### Fixed
 
 - with the sub-`Block` as components (`int_LDSlv_iBCopy` 0) shared by several
@@ -160,8 +166,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `Modification` of the Lagrangian costs that another writes there, which
   they never processed: `compute()` suspends them (un-registered, not
   deleted) and their own `LagrangianDualSolver` registers them again at its
-  next `compute()` or before being detached; `shared_components_test` checks
-  it
+  next `compute()` or before being detached, within the part of `compute()`
+  that an exception leaves unlocked; `shared_components_test` checks it with
+  two different configurations, one of which has a `Solver` that throws on
+  any `Modification` while the other computes; only the components that the
+  two share are suspended, and a `Solver` whose reload throws is detached
+  again, so that the next `compute()` reloads it from scratch rather than
+  registering it half-loaded
 
 - `compute()` unlocks the `LagrangianDualSolver` when the `Block` cannot be
   locked and when the inner `Solver` throws, putting back first the original

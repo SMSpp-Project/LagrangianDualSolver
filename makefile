@@ -24,6 +24,7 @@
 #   Output: $(LgDSLVOBJ)   = the final object(s) / library                   #
 #           $(LgDSLVH)     = the .h files to include                         #
 #           $(LgDSLVINC)   = the -I$( source directory )                     #
+#           $(LgDSLVPLGLIB) = the libraries of the ML Solver (Torch)         #
 #                                                                            #
 #                             Antonio Frangioni                              #
 #                         Dipartimento di Informatica                        #
@@ -45,9 +46,16 @@ LgDSLVH   = $(LgDSLVSDR)/include/LagrangianDualSolver.h \
 
 # LagrangianDualRelaxationSolverML requires Torch: it is only compiled if
 # $(LgDSLVML) is set (see makefile-c / makefile-s), in which case
-# $(libTorchINC) is the -I< include directories > for Torch
+# $(libTorchINC) is the -I< include directories > for Torch and
+# $(libTorchLIB) its libraries; it is in $(LgDSLVOBJ), with Torch in
+# $(LgDSLVPLGLIB), and where the library of the module is made it goes in
+# the plugin LagrangianDualSolverML instead, as with CMake, so that Torch
+# is loaded only when it is asked for [see SMSppSOplugin in makefile-shared
+# of SMS++]
+LgDSLVPLGLIB =
 ifdef LgDSLVML
-    LgDSLVOBJ += $(LgDSLVSDR)/obj/LagrangianDualRelaxationSolverML.o
+    $(eval $(call SMSppSOplugin,LgDSLV,$(LgDSLVSDR),LagrangianDualSolverML, \
+	$(LgDSLVSDR)/obj/LagrangianDualRelaxationSolverML.o,$(libTorchLIB)))
     LgDSLVH += $(LgDSLVSDR)/include/LagrangianDualRelaxationSolverML.h
 endif
 
