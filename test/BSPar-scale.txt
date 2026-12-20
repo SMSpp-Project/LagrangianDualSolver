@@ -1,10 +1,12 @@
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - BSPar-scale.txt - - - - - - - - - - - - - - -
 #
-# The BlockSolverConfig of the test of intRowScaling: four
-# LagrangianDualSolver with the ComputeConfig of LDCfg.txt, the i-th with
-# intRowScaling i - 1, i.e., no scaling, the structural, the curvature and
-# the range one.
+# The BlockSolverConfig of the test of intRowScaling: five
+# LagrangianDualSolver with the ComputeConfig of LDCfg.txt, the i-th of the
+# first four with intRowScaling i - 1, i.e., no scaling, the structural,
+# the curvature and the range one, the fifth with the structural one and
+# the online group scaling, which the inner Solver of the test leaves as
+# it is, having no events.
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -13,15 +15,16 @@ BlockSolverConfig     # exact type of the Configuration object
 
 0  # the BlockSolverConfig is not a "differential" one
 
-4  # number of (the names of) Solver in this BlockSolverConfig
+5  # number of (the names of) Solver in this BlockSolverConfig
 
 # now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
 LagrangianDualSolver  # name of 1st Solver
 LagrangianDualSolver  # name of 2nd Solver
 LagrangianDualSolver  # name of 3rd Solver
 LagrangianDualSolver  # name of 4th Solver
+LagrangianDualSolver  # name of 5th Solver
 
-4  # number of ComputeConfig in this BlockSolverConfig
+5  # number of ComputeConfig in this BlockSolverConfig
 
 # now all the ComputeConfig
 # 1st ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -125,6 +128,48 @@ intRowScaling      3  # 1 / R_i
 
 # now all the double parameters
 # [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 5th ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# the structural scaling, changed online by groups
+
+*LDCfg.txt +
+
+1  # f_diff == 1 ==> only the entries listed below are changed
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intRowScaling         1  # the relaxed constraints scaled by their structure
+intRowScalingGrp     10  # at most 10 changes of the factors by groups
+intRowScalingGrpIter  3  # a check every 3 iterations
+
+1  # number of double parameters
+
+# now all the double parameters
+dblRowScalingGrpThr 1.2  # a change when a factor changes by 20%
 
 0  # number of string parameters
 

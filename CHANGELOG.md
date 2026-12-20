@@ -48,6 +48,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the costs and the bounds of the Variable of the row), with 3 the inverse
   of the range alone, both normalized to geometric mean 1
 
+- `intRowScalingGrp`, `intRowScalingGrpIter` and `dblRowScalingGrpThr` of
+  `LagrangianDualSolver`: the online group scaling, which changes the
+  factors of the relaxed constraints, whatever `intRowScaling` gave them,
+  while the inner `Solver` runs, at most `intRowScalingGrp` times (0, the
+  default, never). Every `intRowScalingGrpIter` iterations (3) all the
+  rows of a group of constraints have their factors multiplied by the same
+  number, the fourth root of the squared distance travelled by their
+  multipliers over the sum of their squared subgradients, so that the two
+  are in the same ratio in every group, when some of these numbers is
+  beyond `dblRowScalingGrpThr` (1.2); the inner `Solver` is registered
+  again and starts from its stability centre in the new space, keeping its
+  t if it is a `BundleSolver` (bit 0 of `intRstAlg`). The residuals of
+  the easy components of a `BundleSolver` are taken at the solution of its
+  master problem
+
 - `intHeurFreq` of `LagrangianDualRelaxationSolver`: the heuristic of
   `PrimalProximalHeur` runs at the first `compute()` and then at one every
   `intHeurFreq` of them, 0 meaning at the first only, the others solving

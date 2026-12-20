@@ -44,6 +44,8 @@
 
 #include <atomic>
 
+#include <functional>
+
 #include <unordered_map>
 
 /*--------------------------------------------------------------------------*/
@@ -368,7 +370,9 @@ namespace SMSpp_di_unipi_it
  * We assume that these cases either do not occur or are dealt with by the
  * user of LagrangianDualSolver.
  *
- * The relaxed constraints can be scaled [see intRowScaling], as in
+ * The relaxed constraints can be scaled, once in set_Block() [see
+ * intRowScaling] and while the Lagrangian Dual is solved [see
+ * intRowScalingGrp], as in
  *
  *   A. Frangioni, E. Gorgone, D. Meoli "A General Scaling Scheme for
  *   Lagrangian Relaxation in Structured Optimization Problems" preprint,
@@ -568,13 +572,60 @@ public:
   *   solution to read.
   *
   * The factors are computed in set_Block(), and a relaxed constraint added
-  * later has \f$ \alpha_i = 1 \f$. Default 1, the structural scaling. */
+  * later has \f$ \alpha_i = 1 \f$; intRowScalingGrp changes them while
+  * the inner Solver runs. Default 1, the structural scaling. */
 
  intRowScalingIter ,
  ///< iterations of the inner Solver between the checks of the scaling
  /**< With intRowScaling 4, the number of iterations of the inner Solver
   * between two checks of the dual scaling [see intRowScaling]; 0 means
   * no check, i.e., the factors of 1. Default 50. */
+
+ intRowScalingGrp ,
+ ///< most changes of the factors of the online group scaling
+ /**< If positive, the factors of the relaxed constraints, whichever
+  * intRowScaling gave them, are changed while the inner Solver runs, at
+  * most this many times, all the rows of a group of constraints g (the
+  * constraints of a group of the Block whose constraints are relaxed)
+  * being multiplied by the same number. The inner Solver is stopped every
+  * intRowScalingGrpIter iterations; at each iteration the residuals
+  * \f$ r_i \f$ of the relaxed constraints at the last solutions of the
+  * components are accumulated in \f$ S_i = \sum r_i^2 \f$, and at each
+  * stop, with \f$ \lambda_i \f$ the dual of row i at the current
+  * stability centre and \f$ \lambda^0_i \f$ the one at the start of
+  * compute(), the new factors of g are its current ones times
+  * \f[
+  *   \rho_g = \Bigl( \frac{ D_g^2 }{ Q_g } \Bigr)^{1/4} \;, \quad
+  *   D_g^2 = \sum_{i \in g} \Bigl(
+  *            \frac{ \lambda_i - \lambda^0_i }{ \alpha_i } \Bigr)^2
+  *   \;, \quad Q_g = \sum_{i \in g} \alpha_i^2 S_i \;,
+  * \f]
+  * normalized so that the factors that change keep their geometric mean.
+  * \f$ D_g \f$ is the distance travelled by the multipliers of g and
+  * \f$ \sqrt{ Q_g } \f$ the size of their subgradients, both in the space
+  * of the inner Solver, and the new factors give all the groups the same
+  * ratio of the two. They are changed when some \f$ \rho_g \f$ is above
+  * dblRowScalingGrpThr or below its inverse; a group with
+  * \f$ D_g = 0 \f$ or \f$ Q_g = 0 \f$ keeps its factors. The inner
+  * Solver is then registered again to the Lagrangian Dual in the new space,
+  * the multipliers being its current stability centre; if it has the
+  * parameter intRstAlg (as :BundleSolver has), bits 0 and 1 of it are set
+  * while this happens, i.e., it starts from the values of the multipliers
+  * and keeps its algorithmic parameters (say, t). The residual of a
+  * component whose LagBFunction has no Solver, i.e., an easy component of
+  * a :BundleSolver, is computed at the solution that get_dual_solution()
+  * of the inner Solver writes for it, which is asked for with a
+  * SimpleConfiguration< std::vector< int > > of the indices of these
+  * components among the sub-Block of the Lagrangian Dual. This is done at
+  * the first call of compute() only, and with intRowScaling 4 and 5 it
+  * takes the place of their dual scaling, the factors starting as these
+  * give them. Default 0, i.e., no change. */
+
+ intRowScalingGrpIter ,
+ ///< iterations of the inner Solver between the checks of the group scaling
+ /**< With intRowScalingGrp > 0, the number of iterations of the inner
+  * Solver between two checks of the online group scaling [see
+  * intRowScalingGrp]. Default 3. */
 
  intLastLDSlvPar   ///< first allowed new int parameter for derived classes
                    /**< Convenience value for easily allow derived classes
@@ -590,7 +641,14 @@ public:
   * extended by derived classes. */
 
  enum dbl_par_type_LDSlv {
-  dblLastLDSlvPar = dblLastParCDAS ,
+  dblRowScalingGrpThr = dblLastParCDAS ,
+  ///< least change of a factor that makes the group scaling change them
+  /**< With intRowScalingGrp > 0, the factors are changed when the number
+   * \f$ \rho_g \f$ that multiplies them is, for some group g, larger
+   * than this or smaller than its inverse [see intRowScalingGrp]; it must
+   * be at least 1. Default 1.2. */
+
+  dblLastLDSlvPar ,
    ///< first allowed new double parameter for derived classes
   /**< Convenience value for easily allow derived classes to extend the set
    * of double algorithmic parameters. */
@@ -713,6 +771,9 @@ public:
   Recursive       = get_dflt_int_par( intRecursive );
   RowScaling      = get_dflt_int_par( intRowScaling );
   RowScalingIter  = get_dflt_int_par( intRowScalingIter );
+  RowScalingGrp   = get_dflt_int_par( intRowScalingGrp );
+  RowScalingGrpIter = get_dflt_int_par( intRowScalingGrpIter );
+  RowScalingGrpThr = get_dflt_dbl_par( dblRowScalingGrpThr );
   ISName          = get_dflt_str_par( str_LDSlv_ISName );
   // all the other string parameters are empty by default, which corresponds
   // to f_BCfg == f_BSCfg == f_DBCfg == f_DBSCfg == nullptr
@@ -841,11 +902,14 @@ public:
   * from below for a minimization problem and from above for a maximization
   * one, so that a value of the Lagrangian Dual at least dblUpCutOff (at most
   * dblLwCutOff) certifies the same of (B); the inner Solver that stops there
-  * returns kCutOff, which compute() returns as it is. */
+  * returns kCutOff, which compute() returns as it is.
+  *
+  * The parameter handled here is:
+  *
+  * - dblRowScalingGrpThr [1.2]: the least change of a factor that makes
+  *   the online group scaling change the factors [see intRowScalingGrp]. */
 
- void set_par( idx_type par , double value ) override {
-  InnerSolver->set_par( dbl_par_lds( par ) , value );
-  }
+ void set_par( idx_type par , double value ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// set the string parameters of LagrangianDualSolver / the inner Solver
@@ -1920,6 +1984,8 @@ public:
     0 , // intRecursive (default off: the children are the components)
     1 , // intRowScaling (default: the structural scaling)
    50 , // intRowScalingIter
+    0 , // intRowScalingGrp (default off)
+    3 , // intRowScalingGrpIter
    };
 
   if( ( par >= intLastParCDAS ) && ( par < intLastLDSlvPar ) )
@@ -1931,6 +1997,9 @@ public:
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  
  [[nodiscard]] double get_dflt_dbl_par( idx_type par ) const override {
+  if( par == dblRowScalingGrpThr )
+   return( 1.2 );
+
   return( InnerSolver->get_dflt_dbl_par( dbl_par_lds( par ) ) );
   }
 
@@ -1998,6 +2067,8 @@ public:
    case( intRecursive ):         return( Recursive );
    case( intRowScaling ):        return( RowScaling );
    case( intRowScalingIter ):    return( RowScalingIter );
+   case( intRowScalingGrp ):     return( RowScalingGrp );
+   case( intRowScalingGrpIter ): return( RowScalingGrpIter );
    }
 
   return( InnerSolver->get_int_par( int_par_lds( par ) ) );
@@ -2006,6 +2077,9 @@ public:
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  
  [[nodiscard]] double get_dbl_par( idx_type par ) const override {
+  if( par == dblRowScalingGrpThr )
+   return( RowScalingGrpThr );
+
   return( InnerSolver->get_dbl_par( dbl_par_lds( par ) ) );
   }
 
@@ -2073,7 +2147,9 @@ public:
    { "intSparseLagPairs"    , intSparseLagPairs } ,
    { "intRecursive"         , intRecursive } ,
    { "intRowScaling"        , intRowScaling } ,
-   { "intRowScalingIter"    , intRowScalingIter }
+   { "intRowScalingIter"    , intRowScalingIter } ,
+   { "intRowScalingGrp"     , intRowScalingGrp } ,
+   { "intRowScalingGrpIter" , intRowScalingGrpIter }
    };
 
   const auto it = int_pars_map.find( name );
@@ -2087,6 +2163,9 @@ public:
 
  [[nodiscard]] idx_type dbl_par_str2idx( const std::string & name )
   const override {
+  if( name == "dblRowScalingGrpThr" )
+   return( dblRowScalingGrpThr );
+
   return( dbl_par_is( InnerSolver->dbl_par_str2idx( name ) ) );
   }
 
@@ -2151,10 +2230,11 @@ public:
 
  [[nodiscard]] const std::string & int_par_idx2str( idx_type idx )
   const override {
-  static const std::array< std::string , 9 > int_pars_str = {
+  static const std::array< std::string , 11 > int_pars_str = {
    "int_LDSlv_iBCopy" , "int_LDSlv_NNMult" , "int_InnerS_WVarSCfg" ,
    "int_InnerS_WDualSCfg" , "intPushCostToOwner" , "intSparseLagPairs" ,
-   "intRecursive" , "intRowScaling" , "intRowScalingIter" };
+   "intRecursive" , "intRowScaling" , "intRowScalingIter" ,
+   "intRowScalingGrp" , "intRowScalingGrpIter" };
 
   if( ( idx >= intLastParCDAS ) && ( idx < intLastLDSlvPar ) )
    return( int_pars_str[ idx - intLastParCDAS ] );
@@ -2166,6 +2246,10 @@ public:
 
  [[nodiscard]] const std::string & dbl_par_idx2str( idx_type idx )
   const override {
+  static const std::string _dblRowScalingGrpThr = "dblRowScalingGrpThr";
+  if( idx == dblRowScalingGrpThr )
+   return( _dblRowScalingGrpThr );
+
   return( InnerSolver->dbl_par_idx2str( dbl_par_lds( idx ) ) );
   }
 
@@ -2601,6 +2685,22 @@ FRowConstraint * constraint_with_index( Index i ) {
  void apply_row_scales( const std::vector< double > & na );
 
 /*--------------------------------------------------------------------------*/
+/* Runs the inner Solver as compute() does, stopping it every iter
+ * iterations to call check( changed ), which may change the factors,
+ * setting changed if it does, and returns false when the checks are over;
+ * then the inner Solver runs to the end. The limits on the iterations and
+ * on the time of the inner Solver are those of the whole run. */
+
+ int compute_in_chunks( bool changedvars , int iter ,
+			const std::function< bool( bool & ) > & check );
+
+/*--------------------------------------------------------------------------*/
+/* compute_in_chunks() with the online group scaling [see
+ * intRowScalingGrp]. */
+
+ int compute_group_scaled( bool changedvars );
+
+/*--------------------------------------------------------------------------*/
 /* The part of compute_row_scales() for intRowScaling 2 and 3, and the
  * ranges R_i of intRowScaling 4 [see v_row_range]: rows are the relaxed
  * constraints in the order of the multipliers, linear( con ) their
@@ -2690,7 +2790,16 @@ FRowConstraint * constraint_with_index( Index i ) {
  /// iterations of the inner Solver between the checks of the scaling
  int RowScalingIter;
 
- /// true once the checks of the dual scaling are over
+ /// most changes of the factors of the online group scaling
+ int RowScalingGrp;
+
+ /// iterations of the inner Solver between the checks of the group scaling
+ int RowScalingGrpIter;
+
+ /// least change of a factor that makes the group scaling change them
+ double RowScalingGrpThr;
+
+ /// true once the checks of the dual or group scaling are over
  bool f_rescaled = false;
 
  /// true if the factors of intRowScaling 6 come from strRowScaleFile
@@ -2809,10 +2918,11 @@ FRowConstraint * constraint_with_index( Index i ) {
 
  std::vector< double > v_row_range;
 
- /// the group of constraints of each relaxed constraint, with intRowScaling 4
+ /// the group of constraints of each relaxed constraint
  /** v_row_family[ i ] is the index of the group of constraints of the i-th
   * relaxed constraint among those scanned in set_Block(), Inf< Index >()
-  * for one added later. */
+  * for one added later; empty with intRowScaling 0 and intRowScalingGrp
+  * 0 at the time of set_Block(). */
 
  std::vector< Index > v_row_family;
 

@@ -61,7 +61,9 @@
  * - intRowScaling 1 (BSPar-scale.txt), with which the coefficients of each
  *   multiplier have to be those without scaling times the factor of its
  *   row, the multiplier the dual of the row divided by it, and the duals
- *   written back by get_dual_solution() the ones it was made from;
+ *   written back by get_dual_solution() the ones it was made from, also
+ *   with intRowScalingGrp, which an inner Solver with no events leaves
+ *   without effect;
  *
  * - intRowScaling 2 and 3 (BSPar-scale.txt), with Variable whose bounds
  *   come from a BoxConstraint, from a relaxed row and from nothing, with
@@ -940,8 +942,9 @@ static void test_heuristic_log_verbosity( void )
 /*--------------------------------------------------------------------------*/
 /*---------------------------------- MAIN ----------------------------------*/
 /*--------------------------------------------------------------------------*/
-/// with intRowScaling 1 (the second of the four Solver of BSPar-scale.txt,
-/// which have intRowScaling 0 ... 3) the
+/// with intRowScaling 1 (the second of the five Solver of BSPar-scale.txt,
+/// the first four of which have intRowScaling 0 ... 3, and the fifth, which
+/// has intRowScaling 1 and intRowScalingGrp) the
 /// coefficient of each multiplier in the Objective and in the Lagrangian
 /// terms is the one without scaling (the first Solver) times the factor of
 /// the row, and the multiplier is the dual of the row divided by it. The
@@ -1022,19 +1025,22 @@ static void test_row_scaling( void )
   rec.push_back( Records.back() );
   }
 
- check( ( rec.size() == 4 ) && ( rec[ 0 ].size() == alpha.size() ) &&
-	( rec[ 1 ].size() == alpha.size() ) ,
-	"row scaling: not four Solver with 5 multipliers each" );
+ check( ( rec.size() == 5 ) && ( rec[ 0 ].size() == alpha.size() ) &&
+	( rec[ 1 ].size() == alpha.size() ) &&
+	( rec[ 4 ].size() == alpha.size() ) ,
+	"row scaling: not five Solver with 5 multipliers each" );
 
  const auto near = []( double x , double y ) {
   return( std::abs( x - y ) <= 1e-12 * std::max( 1.0 , std::abs( y ) ) );
   };
 
- for( Index i = 0 ; ( rec.size() == 4 ) && ( i < rec[ 0 ].size() ) &&
-		    ( i < rec[ 1 ].size() ) ; ++i ) {
+ for( Index s : { 1 , 4 } )
+ for( Index i = 0 ; ( rec.size() == 5 ) && ( i < rec[ 0 ].size() ) &&
+		    ( i < rec[ s ].size() ) ; ++i ) {
   const auto & u = rec[ 0 ][ i ];
-  const auto & sc = rec[ 1 ][ i ];
-  const std::string w = "row scaling: multiplier " + std::to_string( i );
+  const auto & sc = rec[ s ][ i ];
+  const std::string w = "row scaling: Solver " + std::to_string( s ) +
+			", multiplier " + std::to_string( i );
   check( near( sc.coef , alpha[ i ] * u.coef ) ,
 	 w + " has coefficient " + std::to_string( sc.coef ) +
 	 " instead of " + std::to_string( alpha[ i ] * u.coef ) );
@@ -1141,16 +1147,16 @@ static void test_curvature_scaling( void )
   rec.push_back( Records.back() );
   }
 
- check( ( rec.size() == 4 ) && ( rec[ 0 ].size() == rows.size() ) &&
+ check( ( rec.size() == 5 ) && ( rec[ 0 ].size() == rows.size() ) &&
 	( rec[ 2 ].size() == rows.size() ) &&
 	( rec[ 3 ].size() == rows.size() ) ,
-	"curvature scaling: not four Solver with 5 multipliers each" );
+	"curvature scaling: not five Solver with 5 multipliers each" );
 
  const auto near = []( double y , double z ) {
   return( std::abs( y - z ) <= 1e-12 * std::max( 1.0 , std::abs( z ) ) );
   };
 
- for( Index m = 0 ; ( rec.size() == 4 ) && ( m < 2 ) ; ++m )
+ for( Index m = 0 ; ( rec.size() == 5 ) && ( m < 2 ) ; ++m )
   for( Index i = 0 ; ( i < rows.size() ) && ( i < rec[ 0 ].size() ) &&
 		     ( i < rec[ m + 2 ].size() ) ; ++i ) {
    const auto & u = rec[ 0 ][ i ];
