@@ -1338,10 +1338,10 @@ public:
  void set_ComputeConfig( const ComputeConfig * scfg = nullptr ) override;
 
 /*--------------------------------------------------------------------------*/
- /// LagrangianDualSolver applies the weights of the Variable to the
- /// coefficients of the relaxed Constraint [see variable_weight()]
+ /// LagrangianDualSolver applies the constraints weights to the
+ /// coefficients of the relaxed Constraint [see constraints_weight()]
 
- [[nodiscard]] bool handles_variable_weight( void ) const override {
+ [[nodiscard]] bool handles_constraints_weight( void ) const override {
   return( true );
   }
 
@@ -2518,15 +2518,16 @@ FRowConstraint * constraint_with_index( Index i ) {
 
 /*--------------------------------------------------------------------------*/
  /// the weight of the coefficients of \p var in a Constraint of \p cblock
- /** Returns the product of the weights of the Variable [see
-  * Block::get_variable_weight( const Block * )] from the Block of \p var up
-  * to the closest Block that also contains \p cblock, the latter excluded,
-  * in the tree as it is before the decomposition: a component goes up to
-  * its father of then [see v_father], and not to the LagBFunction that
-  * holds it. It multiplies the coefficients that the relaxed Constraint
-  * give to the Lagrangian terms of the components. */
+ /** Returns the product of the constraints weights [see
+  * Block::get_constraints_weight( const Block * )] from the Block of \p
+  * var up to the closest Block that also contains \p cblock, the latter
+  * excluded, in the tree as it is before the decomposition: a component
+  * goes up to its father of then [see v_father], and not to the
+  * LagBFunction that holds it. It multiplies the coefficients that the
+  * relaxed Constraint give to the Lagrangian terms of the components. */
 
- double variable_weight( const Variable * var , const Block * cblock ) const;
+ double constraints_weight( const Variable * var ,
+                            const Block * cblock ) const;
 
 /*--------------------------------------------------------------------------*/
 
@@ -2754,7 +2755,7 @@ FRowConstraint * constraint_with_index( Index i ) {
  /// the Modification each component issued while it was given back
  std::vector< Lst_sp_Mod > v_missed;
 
- /// whether the weight of the Variable of each component has changed
+ /// whether the constraints weight of each component has changed
  /** Set by add_Modification(), under f_mod_lock, and cleared by
   * reweight_components() when it writes the Lagrangian terms of the
   * component again. */
@@ -2862,7 +2863,7 @@ FRowConstraint * constraint_with_index( Index i ) {
  /// writes again the Lagrangian terms of the components in v_reweight
  /** Each coefficient of the Lagrangian term of a component whose Variable
   * changed weight [see v_reweight] is read again from the relaxed row,
-  * times the current weight of the Variable [see variable_weight()]. */
+  * times the current constraints weight [see constraints_weight()]. */
 
  void reweight_components( void );
 

@@ -51,6 +51,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the weight of the Variable of a `Block` is its constraints weight
+  [see `Block::set_constraints_weight()`]:
+  `LagrangianDualSolver::variable_weight()` is `constraints_weight()` and
+  `handles_variable_weight()` is `handles_constraints_weight()`
+
 - the documentation of `LagrangianDualSolver` gives the convexified
   relaxation it solves as a formula and cites Geoffrion 1974 for it, and
   says that `int_LDSlv_NNMult` acts on the relaxed inequality rows alone, the
