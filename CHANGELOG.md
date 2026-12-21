@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `stop_cut_test`, which stops the Lagrangian Dual of a small linear
+  program at its iteration limit and checks that the cut made of the bound
+  and of the duals of the components is below the value at other
+  capacities, with the components evaluated last at the returned
+  multipliers by the BundleSolver or solved there again by
+  `get_dual_solution()`
+
 - `test/makefile`, which builds `LagrangianDualSolver_unit_test`,
   `partial_solution_test`, `delta_cutoff_test` and `proximal_inplace_test`
   with `BundleSolver`
@@ -50,6 +57,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a node that it solves
 
 ### Changed
+
+- `get_dual_solution()` solves again a component with no dual solution, or
+  with one of another point, also after kStopIter and kStopTime, with no
+  time limit after kStopTime, so that the dual solution is at the
+  multipliers of the bound whatever `compute()` has returned [see
+  `CDASolver::has_dual_solution()`]; before, no component was solved again
+  after a stop, and its duals could be those of the last trial point
 
 - breaking: the weight of the Variable of a `Block` is renamed its
   constraints weight [see `Block::set_constraints_weight()`], with no alias

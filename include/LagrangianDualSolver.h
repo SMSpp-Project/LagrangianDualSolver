@@ -1528,7 +1528,12 @@ public:
   * which only the Solver of the component can give [see
   * get_dual_solution()]: a component whose Solver has none (say, a dynamic
   * programming, or a MILP) leaves its Constraint with whatever dual value
-  * they had, which who reads them has to check. */
+  * they had, which who reads them has to check.
+  *
+  * The dual solution is at the multipliers of the bound also after
+  * kStopIter and kStopTime [see CDASolver::has_dual_solution()], since
+  * get_dual_solution() solves again there a component whose last solve has
+  * been at another point, whatever compute() has returned. */
 
  bool has_dual_solution( void ) override {
   return( InnerSolver->has_var_solution() );

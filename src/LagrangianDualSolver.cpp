@@ -1467,18 +1467,18 @@ void LagrangianDualSolver::get_dual_solution( Configuration * solc )
  // object (namely, the one associated with the initialization of "lcfg"),
  // making this code wrong if other instances of LagrangianDualSolver call
  // this function.
- // a component is solved again only if the last compute() has not stopped
- // on a time or iteration limit, since then the budget is spent, and within
- // the time it has left [see the lambda below]
- const bool may_resolve = ( f_status != kStopTime ) &&
-                          ( f_status != kStopIter );
+ // a component is solved again within the time it has left [see the lambda
+ // below], also after a stop on a time or iteration limit, since the duals
+ // have to be at the multipliers of the bound whatever compute() has
+ // returned [see has_dual_solution()]; after kStopTime no time is left,
+ // and the solve has no limit
  const double max_time = InnerSolver->get_dbl_par( dblMaxTime );
- const double left = max_time < Inf< double >() ?
+ const double left = ( max_time < Inf< double >() ) &&
+                     ( f_status != kStopTime ) ?
   std::max( max_time - InnerSolver->get_elapsed_time() , 0.0 ) :
   Inf< double >();
 
- auto lcfg = [ this , may_resolve , left ]( Index b ,
-                                            Configuration * cfg ) {
+ auto lcfg = [ this , left ]( Index b , Configuration * cfg ) {
   auto LSBb = v_LBF[ b ]->get_nested_Block( 0 );
 
   // a copy is made with its Variable only [see map_copy_variables()]: its
@@ -1517,7 +1517,7 @@ void LagrangianDualSolver::get_dual_solution( Configuration * solc )
 
   bool again = false;
   if( ( ( ! SBSb->has_dual_solution() ) ||
-        ( ! v_LBF[ b ]->computed_at_current_point() ) ) && may_resolve &&
+        ( ! v_LBF[ b ]->computed_at_current_point() ) ) &&
       ( ! v_no_dual[ b ] ) ) {
    // the time limit is only for this solve, and the one the Solver had is
    // given back after it: the BundleSolver sets it again at each evaluation

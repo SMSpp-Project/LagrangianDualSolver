@@ -106,6 +106,22 @@ if (TARGET SMS++::BundleSolver)
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 endif ()
 
+# ----- stop_cut_test ------------------------------------------------------- #
+# The bound and the dual solution of a LagrangianDualSolver stopped at its
+# iteration limit: with and without bit 0 of intFrcLstSS of its BundleSolver
+# the cut made of them is below the value at other capacities; it reads
+# BSPar-stop.txt, BSPar-stop0.txt and the files they name from the working
+# directory
+if (TARGET SMS++::BundleSolver)
+    add_executable(stop_cut_test test_stop_cut.cpp)
+    target_link_libraries(stop_cut_test PRIVATE
+                          SMS++::LagrangianDualSolver
+                          SMS++::BundleSolver)
+    add_test(NAME stop_cut_test
+             COMMAND stop_cut_test
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+endif ()
+
 # ----- the label of this module's tests ------------------------------------ #
 
 # The label lets the module CI select exactly the tests exercising this module
