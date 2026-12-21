@@ -1499,9 +1499,15 @@ void LagrangianDualSolver::get_dual_solution( Configuration * solc )
 
   // ask it to the Solver that was used to compute() the inner Block; if it
   // has no dual solution now, typically because the Objective of the
-  // component has been put back after compute(), the component is solved
+  // component has been put back after compute(), or the one it has is of
+  // another point (the inner Solver need not have evaluated the component
+  // last at the multipliers it returns, see
+  // LagBFunction::computed_at_current_point()), the component is solved
   // again at the multipliers of the solution, which is where its duals
-  // belong; a component whose Solver has had no dual solution even after
+  // belong: those of another point, together with the value at these
+  // multipliers, give no valid linearization of the value of the Lagrangian
+  // dual as a function of the data of the component; a component whose
+  // Solver has had no dual solution even after
   // being solved again (say, it solves the sub-Block as an integer MILP)
   // is not solved again any more, leaving the Constraint of the component
   // with the dual value they had
@@ -1510,7 +1516,8 @@ void LagrangianDualSolver::get_dual_solution( Configuration * solc )
    return;
 
   bool again = false;
-  if( ( ! SBSb->has_dual_solution() ) && may_resolve &&
+  if( ( ( ! SBSb->has_dual_solution() ) ||
+        ( ! v_LBF[ b ]->computed_at_current_point() ) ) && may_resolve &&
       ( ! v_no_dual[ b ] ) ) {
    // the time limit is only for this solve, and the one the Solver had is
    // given back after it: the BundleSolver sets it again at each evaluation

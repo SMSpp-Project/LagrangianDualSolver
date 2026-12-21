@@ -139,6 +139,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `get_dual_solution()` solves a component again at the multipliers it
+  returns also when the dual solution of its Solver is of another point
+  [see `LagBFunction::computed_at_current_point()`], as it is when the inner
+  Solver has not evaluated it last there (e.g., a `BundleSolver` with
+  `intFrcLstSS` 0): those duals, together with the value at the returned
+  multipliers, gave no valid linearization, and an `InvestmentFunction`
+  over a `LagrangianDualSolver` stopped at a wrong design
+
 - with the sub-`Block` as components (`int_LDSlv_iBCopy` 0) shared by several
   `LagrangianDualSolver`, the inner `Solver` of an idle one no longer queue
   the `Modification` of the Lagrangian costs that another writes there, which
