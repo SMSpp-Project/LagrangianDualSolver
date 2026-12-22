@@ -246,6 +246,7 @@ void LagrangianDualSolver::set_Block( Block * block )
  blck_to_idx.resize( f_nsb );
  v_LBF.resize( f_nsb );
  v_no_dual.assign( f_nsb , false );
+ v_own_w.assign( f_nsb , 1 );
 
  // first loop: create the sub-Block and their LagBFunction - - - - - - - - -
  // here comes the crucial decision: copy the sub-Block or "evict" them
@@ -302,18 +303,22 @@ void LagrangianDualSolver::set_Block( Block * block )
    delete cBCi;
    }
 
+  // the weight of the Block above the component [see v_component_w] goes on
+  // the component itself, whose weight multiplies its Objective and not the
+  // Lagrangian term [see LagBFunction::obj_w()], before the LagBFunction
+  // reads it; that of a component given back to its father is the own one
+  // again [see weigh_components()]
+  v_own_w[ i ] = csbi->get_objective_weight();
+  if( v_component_w[ i ] != 1 )
+   csbi->set_objective_weight( v_own_w[ i ] * v_component_w[ i ] ,
+                               eNoMod );
+
   // now construct the LagBFunction; note that doing so may cause the
   // Objective of the inner Block (and therefore the Variable) to be
   // defined because LagBFunction needs it, hence this is only done
   // after the BlockConfig-uration, in particular for the case where the
   // sub-Block is R3B-copied
   auto lbfi = new LagBFunction( csbi );
-
-  // the weight of the Block above the component [see v_component_w] is that
-  // of the LagBFunction, which as an ancestor of the component multiplies its
-  // Objective and not the Lagrangian term
-  if( v_component_w[ i ] != 1 )
-   lbfi->set_objective_weight( v_component_w[ i ] , eNoMod );
 
   // if the sub-Block are "stealthily stolen" from f_Block rather than
   // copied, reconstruct the link between them and f_Block by setting the
@@ -2286,6 +2291,7 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
    v_LBF[ i ]->set_f_Block( nullptr );
    v_component[ i ]->set_f_Block( v_father[ i ] );
    }
+  weigh_components( false );  // the components get their own weight back
 
   if( ! owned )
    f_Block->unlock( f_id );
@@ -2302,6 +2308,7 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
  v_component.clear();
  f_copy_var.clear();
  v_component_w.clear();
+ v_own_w.clear();
  v_father.clear();
  v_row_kind.clear();
 
@@ -2432,6 +2439,7 @@ void LagrangianDualSolver::hold_components( void )
  for( Index i = 0 ; i < f_nsb ; ++i )
   set_father( v_component[ i ] , v_held[ i ] ,
 	      v_held[ i ] && v_held[ i ]->anyone_there() );
+ weigh_components( true );
 
  // the Modification kept aside while the components were given back
  std::vector< Lst_sp_Mod > missed( f_nsb );
@@ -2474,11 +2482,29 @@ void LagrangianDualSolver::release_components( void )
  // components given back to their father, even when it is not yet in the
  // list of the Solver of f_Block (as it happens in set_Block()), so that the
  // Modification of a component reach it [see add_Modification()]
+ weigh_components( false );
  for( Index i = 0 ; i < f_nsb ; ++i ) {
   v_held[ i ] = v_component[ i ]->get_f_Block();
   set_father( v_component[ i ] , v_father[ i ] , true );
   }
  }  // end( LagrangianDualSolver::release_components )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::weigh_components( bool held )
+{
+ for( Index i = 0 ; i < f_nsb ; ++i ) {
+  if( v_component_w[ i ] == 1 )
+   continue;
+  auto b = v_component[ i ];
+  if( held ) {  // the own weight, which may have changed meanwhile, times w
+   v_own_w[ i ] = b->get_objective_weight();
+   b->set_objective_weight( v_own_w[ i ] * v_component_w[ i ] , eNoMod );
+   }
+  else
+   b->set_objective_weight( v_own_w[ i ] , eNoMod );
+  }
+ }  // end( LagrangianDualSolver::weigh_components )
 
 /*--------------------------------------------------------------------------*/
 

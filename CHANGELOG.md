@@ -58,6 +58,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- with `intRecursive`, the weight of the `Block`s relaxed above a component
+  (e.g., the probability of the scenario of a unit) is put on the component
+  itself, times its own weight, while its `LagBFunction` holds it, and the
+  own weight is given back with the component to its father; before, it was
+  the weight of the `LagBFunction`, which the master problem of a
+  `BundleSolver` did not see, so that such a component could not be easy:
+  now the recursive dual of `TSSB_EC_CO_Test_TUB.nc4` has its units easy
+  (since SMS++ 0.9.0)
+
 - `get_dual_solution()` solves again a component with no dual solution, or
   with one of another point, also after kStopIter and kStopTime, with no
   time limit after kStopTime, so that the dual solution is at the

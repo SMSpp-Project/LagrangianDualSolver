@@ -2744,13 +2744,22 @@ FRowConstraint * constraint_with_index( Index i ) {
  /// the weight of the Block above each component
  /** The product of the weights of the Objective [see
   * Block::set_objective_weight()] of the Block in v_relaxed from f_Block,
-  * excluded, down to the father of v_component[ i ]: that of the component
-  * itself is applied by its LagBFunction, this one is the weight of the
-  * LagBFunction itself, which multiplies the Objective of the component and
-  * not the Lagrangian term [see LagBFunction::obj_w()]. It is 1 with
-  * Recursive off, the father being f_Block. */
+  * excluded, down to the father of v_component[ i ]. It is 1 with Recursive
+  * off, the father being f_Block. While the component is with its
+  * LagBFunction it multiplies the weight of the component itself, which
+  * multiplies its Objective and not the Lagrangian term [see
+  * LagBFunction::obj_w()], so that the Solver of a master problem where the
+  * component is easy applies it as any weight in its Block [see
+  * weigh_components()]. */
 
  std::vector< double > v_component_w;
+
+ /// the own weight of each component, that it has with its father
+ /** The weight of the Objective of v_component[ i ] when it is with
+  * v_father[ i ], which it gets back when it is given back to it [see
+  * weigh_components()]. */
+
+ std::vector< double > v_own_w;
 
  /// the father each component has while this Solver holds it
  /** Unless the sub-Block are copied, v_component[ i ] is the son of
@@ -2793,6 +2802,13 @@ FRowConstraint * constraint_with_index( Index i ) {
   * v_component[ i ] and makes it the son of v_father[ i ] again. */
 
  void release_components( void );
+
+ /// gives the components the weight they have where they are
+ /** With \p held each component whose v_component_w[ i ] is not 1 gets as
+  * the weight of its Objective its own one, recorded in v_own_w[ i ], times
+  * v_component_w[ i ]; without, it gets its own one back. */
+
+ void weigh_components( bool held );
 
  /// the inner Solver of each component, which its LagBFunction registered
  /** Unless the sub-Block are copied, the LagBFunction of each component
