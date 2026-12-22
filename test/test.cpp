@@ -56,7 +56,12 @@
  *   LagBFunction of the components listed and 1 to all the others;
  *
  * - intLogVerb of PrimalProximalHeur, which has to read back as it was
- *   set, the two bits of the heuristic and the rest of LagrangianDualSolver.
+ *   set, the two bits of the heuristic and the rest of LagrangianDualSolver;
+ *
+ * - the sub-Block copied (int_LDSlv_iBCopy 1), each of which has the
+ *   UpdateSolver that forwards its Modification to its copy as long as the
+ *   Solver is attached, and no Solver after it is detached, so that a
+ *   change of a sub-Block reaches no deleted copy.
  *
  * The test needs nothing but the core SMS++ and this module; the
  * Configuration files are read from the working directory.
@@ -820,6 +825,80 @@ static void test_push_cost( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// with the sub-Block copied (int_LDSlv_iBCopy 1, BSPar-copy.txt) each
+/// sub-Block has the UpdateSolver that forwards its Modification to the
+/// copy, which has to go with the LagrangianDualSolver: after detaching it
+/// the sub-Block have no Solver, and a change of the cost of one of them,
+/// which would otherwise be forwarded to a deleted copy, reaches nobody;
+/// then a LagrangianDualSolver can be attached again
+
+static void test_copy_detach( void )
+{
+ // a component that can be copied, as int_LDSlv_iBCopy needs: its R3 Block
+ // with no Configuration is a component with the same cost
+ class CopyComponent : public AbstractBlock {
+  public:
+  CopyComponent( double c , Block * father = nullptr )
+   : AbstractBlock( father ) , f_c( c ) {
+   auto x = new std::vector< ColVariable >( 1 );
+   add_static_variable( *x , "x" );
+   auto obj = new FRealObjective();
+   obj->set_function( new LinearFunction(
+		    LinearFunction::v_coeff_pair( { { & ( *x )[ 0 ] , c } } ) ) );
+   obj->set_sense( Objective::eMin , eNoMod );
+   set_objective( obj );
+   }
+
+  Block * get_R3_Block( Configuration * r3bc = nullptr ,
+			Block * base = nullptr ,
+			Block * father = nullptr ) override {
+   if( r3bc || base )
+    return( AbstractBlock::get_R3_Block( r3bc , base , father ) );
+   return( new CopyComponent( f_c , father ) );
+   }
+
+  private:
+  double f_c;
+  };
+
+ const std::vector< Row > rows = { { 5 , 5 , 1 , 1 } };
+ auto b = new AbstractBlock();
+ b->add_nested_Block( new CopyComponent( 1 ) );
+ b->add_nested_Block( new CopyComponent( 2 ) );
+ auto l = new std::vector< FRowConstraint >( 1 );
+ set_row( ( *l )[ 0 ] , rows[ 0 ] , b->get_nested_Block( 0 ) ,
+	  b->get_nested_Block( 1 ) );
+ b->add_static_constraint( *l , "link" );
+ empty_objective( b , false );
+ auto bsc = attach( b , "BSPar-copy.txt" );
+ check_dual( b , rows , false , "copied sub-Block" , false , { false } );
+
+ for( Index i = 0 ; i < 2 ; ++i )
+  check( b->get_nested_Block( i )->get_registered_solvers().size() == 1 ,
+	 "copied sub-Block: sub-Block " + std::to_string( i ) + " has " +
+	 std::to_string( b->get_nested_Block( i )->get_registered_solvers()
+			 .size() ) + " Solver instead of its UpdateSolver" );
+
+ bsc->apply( b );
+ delete bsc;
+ for( Index i = 0 ; i < 2 ; ++i )
+  check( b->get_nested_Block( i )->get_registered_solvers().empty() ,
+	 "copied sub-Block: after detaching, sub-Block " + std::to_string( i ) +
+	 " has " + std::to_string( b->get_nested_Block( i )
+				   ->get_registered_solvers().size() ) +
+	 " Solver" );
+
+ auto lf = static_cast< LinearFunction * >( static_cast< FRealObjective * >(
+		      b->get_nested_Block( 0 )->get_objective() )->get_function() );
+ lf->modify_coefficient( 0 , 3 );
+
+ bsc = attach( b , "BSPar-copy.txt" );
+ check_dual( b , rows , false , "copied sub-Block attached again" , false ,
+	     { false } );
+ detach( b , bsc );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// a component whose Variable is in [ 0 , ub ] by a BoxConstraint (none if
 /// ub is infinite), with cost c and constant term ct
 
@@ -939,6 +1018,7 @@ int main( void )
   test_box_bound_constant( false );
   test_box_bound_constant( true );
   test_push_cost();
+  test_copy_detach();
   test_heuristic_log_verbosity();
   }
  catch( const std::exception & e ) {

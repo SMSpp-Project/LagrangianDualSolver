@@ -2254,9 +2254,12 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
  unregister_inner_Solver();
 
  if( iBCopy ) {
-  // unregister and delete the UpdateSolver
+  // unregister and delete the UpdateSolver, which forward the Modification
+  // of the original sub-Block to its copy and are therefore registered to
+  // the former: left there, they would forward the next one to a deleted
+  // copy
   for( Index i = 0 ; i < f_nsb ; ++i )
-   v_LBF[ i ]->get_inner_block()->unregister_Solver( v_US[ i ] , true );
+   v_component[ i ]->unregister_Solver( v_US[ i ] , true );
 
   v_US.clear();
   }

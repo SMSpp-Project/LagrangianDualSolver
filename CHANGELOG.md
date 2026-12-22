@@ -153,6 +153,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- with the sub-`Block` copied (`int_LDSlv_iBCopy` 1) the `UpdateSolver`
+  that forwards the `Modification` of each sub-`Block` to its copy is
+  unregistered from the sub-`Block`, where it is registered, and deleted
+  when the Lagrangian Dual is dismantled: it was looked for in the copy, and
+  therefore stayed registered to the sub-`Block`, so that the first change
+  of it after the `LagrangianDualSolver` was detached was forwarded to a
+  deleted copy (e.g., closing arcs of an `MCFBlock` of a depot of a
+  `PublicTransportBlock` after a `LagrangianDualSolver` had been registered
+  to it and detached crashed)
+
 - `LagrangianDualSolver`, `PrimalProximalHeur`,
   `LagrangianDualRelaxationSolver` and `LagrangianDualRelaxationSolverML`
   keep in view all the `set_par()` and `get_*_par()` of their base, by index
