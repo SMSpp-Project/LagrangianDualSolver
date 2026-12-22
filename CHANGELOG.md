@@ -162,6 +162,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `partial_solution_test`, `delta_cutoff_test`, `proximal_inplace_test`,
+  `exception_safety_test`, `shared_components_test` and `stop_cut_test`,
+  whose files solve the sub-Block and the master problem with
+  `GRBMILPSolver`, end with code 77, which `ctest` counts as a skip, in a
+  build without Gurobi, where they failed
+
 - with the sub-`Block` copied (`int_LDSlv_iBCopy` 1) the `UpdateSolver`
   that forwards the `Modification` of each sub-`Block` to its copy is
   unregistered from the sub-`Block`, where it is registered, and deleted

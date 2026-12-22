@@ -190,6 +190,14 @@ static std::string written( const std::string & names ,
 
 int main( void )
 {
+ // the sub-Block and the master problems are Gurobi's [see
+ // InnerBSCfg-sol.txt and MPBCfg-sol.txt]
+ if( ! Solver::has_Solver( "GRBMILPSolver" ) ) {
+  std::cout << "GRBMILPSolver is not in this build: nothing to do"
+            << std::endl;
+  return( 77 );
+  }
+
  auto bsc = dynamic_cast< BlockSolverConfig * >(
 		    Configuration::deserialize( "BSPar-sol.txt" ) );
  if( ! bsc ) {
