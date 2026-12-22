@@ -153,6 +153,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `LagrangianDualSolver`, `PrimalProximalHeur`,
+  `LagrangianDualRelaxationSolver` and `LagrangianDualRelaxationSolverML`
+  keep in view all the `set_par()` and `get_*_par()` of their base, by index
+  and by name, which those they redefine hid when the class is the static
+  type of the call (e.g., `set_par( "intMaxIter" , 5 )` did not compile)
+
 - `get_dual_solution()` solves a component again at the multipliers it
   returns also when the dual solution of its Solver is of another point
   [see `LagBFunction::computed_at_current_point()`], as it is when the inner

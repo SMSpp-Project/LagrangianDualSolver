@@ -527,6 +527,9 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
  void set_Block( Block * block ) override;
 
  using PrimalProximalHeur::set_par;  // keep the other set_par() visible
+ using PrimalProximalHeur::get_int_par;
+ using PrimalProximalHeur::get_str_par;
+ using PrimalProximalHeur::get_vstr_par;
 
  void set_par( idx_type par , int value ) override;
 

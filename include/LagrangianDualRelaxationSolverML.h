@@ -193,6 +193,9 @@ class LagrangianDualRelaxationSolverML :
 /*--------------------------------------------------------------------------*/
 
  using LagrangianDualRelaxationSolver::set_par;  // keep the others visible
+ using LagrangianDualRelaxationSolver::get_int_par;
+ using LagrangianDualRelaxationSolver::get_dbl_par;
+ using LagrangianDualRelaxationSolver::get_str_par;
 
  void set_par( idx_type par , int value ) override;
 

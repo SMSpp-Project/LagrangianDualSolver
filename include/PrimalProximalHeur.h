@@ -311,6 +311,11 @@ class PrimalProximalHeur : public LagrangianDualSolver
  void initialize( void );
 
 /*--------------------------------------------------------------------------*/
+ using LagrangianDualSolver::set_par;  // restore the hidden overloaded methods
+ using LagrangianDualSolver::get_int_par;
+ using LagrangianDualSolver::get_dbl_par;
+ using LagrangianDualSolver::get_str_par;
+
  /// set the int parameters of PrimalProximalHeur
  /** Set the int parameters specific of PrimalProximalHeur, and call the
   * version of LagrangianDualSolver for setting its own (which allows to

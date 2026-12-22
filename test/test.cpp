@@ -185,6 +185,7 @@ class ProbeCDASolver : public CDASolver {
 
  /// intLogVerb is kept, so that what a Solver above passes is read back
  using CDASolver::set_par;
+ using CDASolver::get_int_par;
  void set_par( idx_type par , int value ) override {
   if( par == intLogVerb )
    LogVerb = value;
