@@ -44,6 +44,8 @@
 
 #include <memory>
 
+#include <set>
+
 #include <string>
 
 /*--------------------------------------------------------------------------*/
@@ -822,6 +824,13 @@ void LagrangianDualSolver::set_Block( Block * block )
    v_LBF[ i ]->set_par( LagBFunction::intInnrSlvr , -1 );
   }
 
+ // ComputeConfig-ure the LagBFunction, with what set_par() has read and
+ // checked already [see str_LagBF_CCfg]
+ if( f_LagBF_CCfg )
+  for( Index i = 0 ; i < f_nsb ; ++i )
+   if( auto cc = LagBF_CCfg_for( v_LBF[ i ]->get_inner_block() ) )
+    v_LBF[ i ]->set_ComputeConfig( cc );
+
  // BlockSolverConfig-ure the Lagrangian Dual Block as a whole - - - - - - - -
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // if a BlockSolverConfig is not present but a name is, load it from file
@@ -1020,6 +1029,9 @@ void LagrangianDualSolver::set_par( idx_type par , int value )
     throw( std::logic_error( "changing Recursive with registered Block" ) );
    Recursive = bool( value );
    break;
+  case( intPoolLog ):
+   PoolLog = bool( value );
+   break;
   case( intPushCostToOwner ):
    PushCostToOwner = bool( value );
    set_PushCostToOwner();
@@ -1091,6 +1103,15 @@ void LagrangianDualSolver::set_par( idx_type par , std::string && value )
    break;
   case( str_LDBlck_BSCfg ):
    LDBlck_BSCfg = value;
+   break;
+  case( str_LagBF_CCfg ):
+   // read and checked here, so that a wrong file leaves the previous one
+   if( LagBF_CCfg != value ) {
+    auto c = value.empty() ? nullptr : read_LagBF_CCfg( value );
+    delete f_LagBF_CCfg;
+    f_LagBF_CCfg = c;
+    LagBF_CCfg = std::move( value );
+    }
    break;
   default:
    InnerSolver->set_par( str_par_lds( par ) , std::move( value  ) );
@@ -1356,6 +1377,21 @@ int LagrangianDualSolver::compute( bool changedvars )
    res = kUnbounded;
 
  f_status = res;
+
+ // what the global pools of the LagBFunction did since the last line
+ if( PoolLog && f_log ) {
+  unsigned long moved = 0;
+  unsigned long purged = 0;
+  for( auto lbf : v_LBF ) {
+   moved += lbf->get_pool_moved();
+   purged += lbf->get_pool_purged();
+   }
+  *f_log << "LagrangianDualSolver: global pools, " << moved - f_pool_moved_log
+         << " entries moved to the new sides, " << purged - f_pool_purged_log
+         << " deleted" << std::endl;
+  f_pool_moved_log = moved;
+  f_pool_purged_log = purged;
+  }
 
  unlock();  // unlock the mutex
 
@@ -1795,6 +1831,119 @@ BlockSolverConfig * LagrangianDualSolver::default_BSCfg_for( Block * inner )
  return( f_DBSCfg );
 
  }  // end( LagrangianDualSolver::default_BSCfg_for )
+
+/*--------------------------------------------------------------------------*/
+
+ComputeConfig * LagrangianDualSolver::LagBF_CCfg_for( Block * inner ) const
+{
+ // the "meta" one is dispatched as in default_BSCfg_for()
+ using MetaConfig = SimpleConfiguration<
+                             std::map< std::string , Configuration * > >;
+ if( auto m = dynamic_cast< MetaConfig * >( f_LagBF_CCfg ) ) {
+  auto it = m->f_value.find( inner->classname() );
+  if( it == m->f_value.end() )
+   it = m->f_value.find( "*" );
+  if( it != m->f_value.end() )
+   return( dynamic_cast< ComputeConfig * >( it->second ) );
+  return( nullptr );
+  }
+ return( dynamic_cast< ComputeConfig * >( f_LagBF_CCfg ) );
+
+ }  // end( LagrangianDualSolver::LagBF_CCfg_for )
+
+/*--------------------------------------------------------------------------*/
+
+Configuration * LagrangianDualSolver::read_LagBF_CCfg(
+					       const std::string & file )
+{
+ const std::string pre = "LagrangianDualSolver::set_par: str_LagBF_CCfg " +
+                         file + " ";
+
+ Configuration * c = nullptr;
+ try {
+  c = Configuration::deserialize( file );
+  }
+ catch( ... ) {
+  c = nullptr;
+  }
+ if( ! c )
+  throw( std::invalid_argument( pre + "cannot read" ) );
+
+ // the ComputeConfig, one or those of a "meta" one
+ std::vector< ComputeConfig * > ccs;
+ if( auto cc = dynamic_cast< ComputeConfig * >( c ) )
+  ccs.push_back( cc );
+ else
+  if( auto m = dynamic_cast< SimpleConfiguration<
+                     std::map< std::string , Configuration * > > * >( c ) ) {
+   for( const auto & e : m->f_value )
+    ccs.push_back( dynamic_cast< ComputeConfig * >( e.second ) );
+   }
+ if( ccs.empty() ||
+     ( std::find( ccs.begin() , ccs.end() , nullptr ) != ccs.end() ) ) {
+  delete c;
+  throw( std::invalid_argument( pre + "is not a ComputeConfig" ) );
+  }
+
+ // the parameters that the LagBFunction keeps for itself
+ static const std::set< std::string > allowed = {
+  "intNoSol" , "intChkState" , "intPoolExtMem" , "intPoolQuadMem" ,
+  "intPoolSides" , "dblCostTol" , "strChkCfg" };
+
+ std::string why;
+ for( auto cc : ccs ) {
+  if( ! cc->diff() ) {
+   why = "is not differential";
+   break;
+   }
+  if( cc->f_extra_Configuration ) {
+   why = "has an extra Configuration";
+   break;
+   }
+  std::vector< std::string > names;
+  for( const auto & pr : cc->int_pars )  names.push_back( pr.first );
+  for( const auto & pr : cc->dbl_pars )  names.push_back( pr.first );
+  for( const auto & pr : cc->str_pars )  names.push_back( pr.first );
+  for( const auto & pr : cc->vint_pars ) names.push_back( pr.first );
+  for( const auto & pr : cc->vdbl_pars ) names.push_back( pr.first );
+  for( const auto & pr : cc->vstr_pars ) names.push_back( pr.first );
+  for( const auto & n : names )
+   if( ! allowed.count( n ) ) {
+    why = n + " is not a parameter that str_LagBF_CCfg may set";
+    break;
+    }
+  if( ! why.empty() )
+   break;
+
+  // the file of strChkCfg is read by LagBFunction::set_chk_cfg(), which
+  // throws if it cannot: this is checked here, so that set_Block() cannot
+  for( const auto & pr : cc->str_pars )
+   if( ( pr.first == "strChkCfg" ) && ( ! pr.second.empty() ) ) {
+    Configuration * chk = nullptr;
+    try {
+     chk = Configuration::deserialize( pr.second );
+     }
+    catch( ... ) {
+     chk = nullptr;
+     }
+    if( ! chk ) {
+     why = "strChkCfg " + pr.second + " cannot be read";
+     break;
+     }
+    delete chk;
+    }
+  if( ! why.empty() )
+   break;
+  }
+
+ if( ! why.empty() ) {
+  delete c;
+  throw( std::invalid_argument( pre + why ) );
+  }
+
+ return( c );
+
+ }  // end( LagrangianDualSolver::read_LagBF_CCfg )
 
 /*--------------------------------------------------------------------------*/
 
@@ -2758,6 +2907,8 @@ void LagrangianDualSolver::guts_of_destructor( void )
 
  delete f_DBSCfg;
  delete f_DBSCfg_map;  // mutually exclusive with f_DBSCfg (one is nullptr)
+ delete f_LagBF_CCfg;
+ f_LagBF_CCfg = nullptr;
  delete f_DBCfg;
  for( auto Ci : v_Cfg )
   delete Ci;

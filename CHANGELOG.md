@@ -19,6 +19,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that `get_dual_solution()` throws without `int_InnerS_WVarSCfg` and that
   with it the duals of the components give a valid cut
 
+- `str_LagBF_CCfg`, the file of a `ComputeConfig` (or of a "meta" one, by
+  the `classname()` of the inner `Block`, as `str_LagBF_BSCfg`) that
+  `set_Block()` applies to every `LagBFunction` after its
+  `BlockSolverConfig`, e.g., `intPoolSides` 1; only the parameters that the
+  `LagBFunction` keeps for itself may be in it, and `set_par()` reads and
+  checks the file, throwing `std::invalid_argument` and keeping the previous
+  one if it cannot be read, is not a differential `ComputeConfig`, has an
+  "extra" `Configuration`, sets another parameter or names a `strChkCfg`
+  that cannot be read
+
+- `intPoolLog`, which at the end of each `compute()` writes in the log one
+  line with the entries of the global pools of the `LagBFunction` that
+  followed a change of the sides and those deleted since the previous line
+
+- `test_lagbf_ccfg()` and `test_parameter_indices()` in
+  `LagrangianDualSolver_unit_test`, with `BSPar-ccfg.txt`,
+  `LDCfg-<case>.txt` and `LBFCfg-<case>.txt`
+
 - `stop_cut_test`, which stops the Lagrangian Dual of a small linear
   program at its iteration limit and checks that the cut made of the bound
   and of the duals of the components is below the value at other
@@ -126,6 +144,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the values they had, say NaN, which `InvestmentFunction` then rejected;
   the duals of the relaxed constraints alone need no such `Configuration`
   (since SMS++ 0.9.0)
+
+- `intPoolLog` comes after `intRecursive` and `str_LagBF_CCfg` after
+  `str_LDBlck_BSCfg`, so the indices of the parameters of the inner `Solver`
+  [see `int_par_lds()` and `str_par_lds()`] and those of the derived
+  classes (`PrimalProximalHeur`, `LagrangianDualRelaxationSolver`,
+  `LagrangianDualRelaxationSolverML`) shift by one; by name nothing changes
 
 - with `intRecursive`, the weight of the `Block`s relaxed above a component
   (e.g., the probability of the scenario of a unit) is put on the component

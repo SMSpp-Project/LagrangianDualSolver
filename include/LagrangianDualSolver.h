@@ -500,6 +500,19 @@ public:
   * the instance, hence the parameter. Default 0, i.e., the children are the
   * components. */
 
+ intPoolLog ,  ///< whether the log reports what the global pools did
+ /**< If nonzero (default 0) and a log is set [see set_log()], at the end
+  * of each compute() one line of the log gives, summed over the
+  * LagBFunction, the entries of the global pools that followed a change of
+  * the sides and those that were deleted since the previous such line
+  * [see LagBFunction::intPoolSides]. The Modification that the
+  * LagBFunction receive while their Block is not held are processed when
+  * it is held again, i.e., at the beginning of the following compute(),
+  * or of a get_var_solution(), get_dual_solution() or has_var_solution()
+  * called before it; so the entries counted by a line may come from
+  * changes processed outside compute(), and the time it takes is within
+  * that of the call that holds the Block. */
+
  intLastLDSlvPar   ///< first allowed new int parameter for derived classes
                    /**< Convenience value for easily allow derived classes
 		    * to extend the set of int algorithmic parameters. */
@@ -542,6 +555,8 @@ public:
   str_LDBlck_BCfg ,   ///< filename of the BlockConfig of the LD
 
   str_LDBlck_BSCfg ,  ///< filename of the BlockSolverConfig of the LD
+
+  str_LagBF_CCfg ,  ///< filename of the ComputeConfig of the LagBFunction(s)
 
   strLastLDSlvPar  ///< first allowed new int parameter for derived classes
                    /**< Convenience value for easily allow derived classes
@@ -633,6 +648,7 @@ public:
   PushCostToOwner = get_dflt_int_par( intPushCostToOwner );
   SparseLagPairs  = get_dflt_int_par( intSparseLagPairs );
   Recursive       = get_dflt_int_par( intRecursive );
+  PoolLog         = get_dflt_int_par( intPoolLog );
   ISName          = get_dflt_str_par( str_LDSlv_ISName );
   // all the other string parameters are empty by default, which corresponds
   // to f_BCfg == f_BSCfg == f_DBCfg == f_DBSCfg == nullptr
@@ -891,7 +907,31 @@ public:
   *   apply()-ed at the first compute() of the LagBFunction, a sub-Block that
   *   the inner Solver never computes (say, an "easy" component of a
   *   BundleSolver) gets no Solver, so these can be given to all the
-  *   sub-Block alike */
+  *   sub-Block alike
+  *
+  * - str_LagBF_CCfg [""]: the filename of a ComputeConfig that set_Block()
+  *   applies to every LagBFunction, right after their BlockSolverConfig;
+  *   it may also be a "meta" one, i.e., a
+  *   SimpleConfiguration< std::map< std::string , Configuration * > > from
+  *   the classname() of the inner Block (or "*" for every other one) to the
+  *   ComputeConfig, as str_LagBF_BSCfg. If empty, no ComputeConfig is
+  *   applied. Only the parameters that the LagBFunction keeps for itself
+  *   may be in it: intNoSol, intChkState, intPoolExtMem, intPoolQuadMem,
+  *   intPoolSides, dblCostTol and strChkCfg; the others are decided by
+  *   LagrangianDualSolver (intInnrSlvr, intPushCostToOwner), rewritten by
+  *   the inner Solver (intLPMaxSz, intGPMaxSz), given at each call by whom
+  *   calls (dblAbsAcc, dblUpCutOff, dblLwCutOff) or handed by the
+  *   LagBFunction to the Solver of its inner Block, which str_LagBF_BSCfg
+  *   configures already (those of ThinComputeInterface, dblRelAcc,
+  *   dblRAccLin and dblAAccLin). The file is read and checked here, not in
+  *   set_Block(), so that a wrong one never leaves LagrangianDualSolver
+  *   configured in part: this throws std::invalid_argument, keeping the
+  *   previous file, if the file cannot be read or is not a ComputeConfig
+  *   (for a "meta" one, if any of its entries is not), if one is not
+  *   differential (f_diff == 1), which would bring every other parameter
+  *   back to its default, if one has an "extra" Configuration, if one has
+  *   a parameter out of the list above, or if its strChkCfg names a file
+  *   that cannot be read [see LagBFunction::set_chk_cfg()]. */
 
  void set_par( idx_type par , std::string && value ) override;
 
@@ -1887,6 +1927,7 @@ public:
     1 , // intSparseLagPairs (default on; sparse path is bit-equivalent
         //                   to dense and unlocks DoEasy=1 in LDS)
     0 , // intRecursive (default off: the children are the components)
+    0 , // intPoolLog
    };
 
   if( ( par >= intLastParCDAS ) && ( par < intLastLDSlvPar ) )
@@ -1905,13 +1946,14 @@ public:
  
  [[nodiscard]] const std::string & get_dflt_str_par( idx_type par ) const
   override {
-  static const std::array< std::string , 6 > dflt_str_par = {
+  static const std::array< std::string , 7 > dflt_str_par = {
    "FakeCDASolver" ,  // str_LDSlv_ISName
    "" ,               // str_LDSlv_ISCfg
    "" ,               // str_LagBF_BCfg
    "" ,               // str_LagBF_BSCfg
    "" ,               // str_LDBlck_BCfg
-   ""                 // str_LDBlck_BSCfg
+   "" ,               // str_LDBlck_BSCfg
+   ""                 // str_LagBF_CCfg
    };
 
   if( ( par >= strLastParCDAS ) && ( par < strLastLDSlvPar ) )
@@ -1962,6 +2004,7 @@ public:
    case( intPushCostToOwner ):   return( PushCostToOwner );
    case( intSparseLagPairs ):    return( SparseLagPairs );
    case( intRecursive ):         return( Recursive );
+   case( intPoolLog ):           return( PoolLog );
    }
 
   return( InnerSolver->get_int_par( int_par_lds( par ) ) );
@@ -1986,6 +2029,7 @@ public:
    case( str_LagBF_BSCfg ):  return( LagBF_BSCfg );
    case( str_LDBlck_BCfg ):  return( LDBlck_BCfg );
    case( str_LDBlck_BSCfg ): return( LDBlck_BSCfg );
+   case( str_LagBF_CCfg ):   return( LagBF_CCfg );
    }
 
   return( InnerSolver->get_str_par( str_par_lds( par ) ) );
@@ -2034,7 +2078,8 @@ public:
    { "int_InnerS_WDualSCfg" , int_InnerS_WDualSCfg } ,
    { "intPushCostToOwner"   , intPushCostToOwner } ,
    { "intSparseLagPairs"    , intSparseLagPairs } ,
-   { "intRecursive"         , intRecursive }
+   { "intRecursive"         , intRecursive } ,
+   { "intPoolLog"           , intPoolLog }
    };
 
   const auto it = int_pars_map.find( name );
@@ -2061,7 +2106,8 @@ public:
    { "str_LagBF_BCfg"   , LagrangianDualSolver::str_LagBF_BCfg } ,
    { "str_LagBF_BSCfg"  , LagrangianDualSolver::str_LagBF_BSCfg } ,
    { "str_LDBlck_BCfg"  , LagrangianDualSolver::str_LDBlck_BCfg } ,
-   { "str_LDBlck_BSCfg" , LagrangianDualSolver::str_LDBlck_BSCfg }
+   { "str_LDBlck_BSCfg" , LagrangianDualSolver::str_LDBlck_BSCfg } ,
+   { "str_LagBF_CCfg"   , LagrangianDualSolver::str_LagBF_CCfg }
    };
 
   const auto it = str_pars_map.find( name );
@@ -2111,10 +2157,10 @@ public:
 
  [[nodiscard]] const std::string & int_par_idx2str( idx_type idx )
   const override {
-  static const std::array< std::string , 7 > int_pars_str = {
+  static const std::array< std::string , 8 > int_pars_str = {
    "int_LDSlv_iBCopy" , "int_LDSlv_NNMult" , "int_InnerS_WVarSCfg" ,
    "int_InnerS_WDualSCfg" , "intPushCostToOwner" , "intSparseLagPairs" ,
-   "intRecursive" };
+   "intRecursive" , "intPoolLog" };
 
   if( ( idx >= intLastParCDAS ) && ( idx < intLastLDSlvPar ) )
    return( int_pars_str[ idx - intLastParCDAS ] );
@@ -2133,9 +2179,10 @@ public:
 
  [[nodiscard]] const std::string & str_par_idx2str( idx_type idx )
   const override {
-  static const std::array< std::string , 6 > str_pars_str = {
+  static const std::array< std::string , 7 > str_pars_str = {
    "str_LDSlv_ISName" , "str_LDSlv_ISCfg" , "str_LagBF_BCfg" ,
-   "str_LagBF_BSCfg" , "str_LDBlck_BCfg" , "str_LDBlck_BSCfg" };
+   "str_LagBF_BSCfg" , "str_LDBlck_BCfg" , "str_LDBlck_BSCfg" ,
+   "str_LagBF_CCfg" };
 
   if( ( idx >= strLastParCDAS ) && ( idx < strLastLDSlvPar ) )
    return( str_pars_str[ idx - strLastParCDAS ] );
@@ -2634,6 +2681,13 @@ FRowConstraint * constraint_with_index( Index i ) {
 
  /// true if the decomposable descendants are decomposed in turn
  bool Recursive;
+
+ bool PoolLog;  ///< whether the log reports what the global pools did
+
+ /// the entries of the global pools moved and deleted at the last line of
+ /// the log [see intPoolLog]
+ unsigned long f_pool_moved_log = 0;
+ unsigned long f_pool_purged_log = 0;
  ///< true if dual pairs with empty Lagrangian term are skipped in set_Block
 
  std::string ISName;  ///< classname of the inner Solver
@@ -2647,6 +2701,16 @@ FRowConstraint * constraint_with_index( Index i ) {
  ///< the filename for the BlockSolverConfig of individual LagBFunction
 
  std::string LDBlck_BCfg;  ///< the filename for the BlockConfig of the LD
+
+ std::string LagBF_CCfg;
+ ///< the filename for the ComputeConfig of the LagBFunction
+
+ /// the Configuration read from LagBF_CCfg, or nullptr
+ /** The ComputeConfig, or the "meta" one (a map from the classname() of
+  * the inner Block to the ComputeConfig), read and checked by set_par()
+  * from the file str_LagBF_CCfg, which set_Block() applies to each
+  * LagBFunction [see str_LagBF_CCfg]. */
+ Configuration * f_LagBF_CCfg = nullptr;
 
  std::string LDBlck_BSCfg;
  ///< the filename for the BlockSolverConfig of the LD
@@ -2706,6 +2770,16 @@ FRowConstraint * constraint_with_index( Index i ) {
   * given, else f_DBSCfg; nullptr if none applies. Defined out-of-line since it
   * dynamic_cast<>s to the (here incomplete) BlockSolverConfig. */
  BlockSolverConfig * default_BSCfg_for( Block * inner ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// the ComputeConfig of f_LagBF_CCfg for the given inner Block, or nullptr
+
+ ComputeConfig * LagBF_CCfg_for( Block * inner ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// reads and checks the file of str_LagBF_CCfg [see], throws if wrong
+
+ static Configuration * read_LagBF_CCfg( const std::string & file );
 
  /// the cleared BlockSolverConfig that configured the Lagrangian Dual
  /** The clone of f_BSCfg that has actually been apply()-ed to LagrDual,
