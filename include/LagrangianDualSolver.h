@@ -792,7 +792,11 @@ public:
   * from below for a minimization problem and from above for a maximization
   * one, so that a value of the Lagrangian Dual at least dblUpCutOff (at most
   * dblLwCutOff) certifies the same of (B); the inner Solver that stops there
-  * returns kCutOff, which compute() returns as it is. */
+  * returns kCutOff, which compute() returns as it is. A BundleSolver as the
+  * inner Solver also takes, by name like any parameter of its own,
+  * dblCutOffGap, with which it stops at the cutoff only once its stability
+  * centre reaches it and the improvement its master predicts is small
+  * enough [see BundleSolver::dblCutOffGap]. */
 
  void set_par( idx_type par , double value ) override {
   InnerSolver->set_par( dbl_par_lds( par ) , value );
