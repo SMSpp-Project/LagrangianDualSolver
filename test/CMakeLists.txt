@@ -162,6 +162,22 @@ if (TARGET SMS++::BundleSolver)
     set_tests_properties(easy_duals_test PROPERTIES SKIP_RETURN_CODE 77)
 endif ()
 
+# ----- reweight_test ------------------------------------------------------- #
+# the Lagrangian Dual solved again after the weights of a Block of a
+# component change, which the constants of the linearizations kept by the
+# component have to follow; it reads BSPar-sol.txt and the files it names
+# from the working directory, and it is skipped without Gurobi
+if (TARGET SMS++::BundleSolver)
+    add_executable(reweight_test test_reweight.cpp)
+    target_link_libraries(reweight_test PRIVATE
+                          SMS++::LagrangianDualSolver
+                          SMS++::BundleSolver)
+    add_test(NAME reweight_test
+             COMMAND reweight_test
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(reweight_test PROPERTIES SKIP_RETURN_CODE 77)
+endif ()
+
 # ----- the label of this module's tests ------------------------------------ #
 
 # The label lets the module CI select exactly the tests exercising this module

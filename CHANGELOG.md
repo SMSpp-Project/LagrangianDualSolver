@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `reweight_test` (CMake and makefile), which solves the Lagrangian Dual of
+  a small linear program, changes the weights of a component, or of its
+  sub-`Block`, with `set_weight()` and solves it again, the bound having to
+  be the optimal value with the new weights, as a solve from scratch gives
+
 - `easy_duals_test` (CMake and makefile), which solves a small linear
   program whose components are all easy in the `BundleSolver` and checks
   that `get_dual_solution()` throws without `int_InnerS_WVarSCfg` and that

@@ -13,7 +13,8 @@
 # module name
 NAME = LagrangianDualSolver_unit_test partial_solution_test \
 	delta_cutoff_test proximal_inplace_test exception_safety_test \
-	shared_components_test stop_cut_test primal_stages_test easy_duals_test
+	shared_components_test stop_cut_test primal_stages_test easy_duals_test \
+	reweight_test
 
 # basic directory
 DIR = .
@@ -114,6 +115,9 @@ $(DIR)/primal_stages_test: $(MOBJ) $(DIR)/test_primal_stages.o
 $(DIR)/easy_duals_test: $(MOBJ) $(DIR)/test_easy_duals.o
 	$(CC) -o $@ $(DIR)/test_easy_duals.o $(MOBJ) $(MLIB) $(SW)
 
+$(DIR)/reweight_test: $(MOBJ) $(DIR)/test_reweight.o
+	$(CC) -o $@ $(DIR)/test_reweight.o $(MOBJ) $(MLIB) $(SW)
+
 # dependencies: every .o from its .cpp + every recursively included .h- - - -
 
 # include directives
@@ -149,6 +153,9 @@ $(DIR)/test_primal_stages.o: $(DIR)/test_primal_stages.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 $(DIR)/test_easy_duals.o: $(DIR)/test_easy_duals.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_reweight.o: $(DIR)/test_reweight.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 # distclean target- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
