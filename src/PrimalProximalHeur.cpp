@@ -722,19 +722,31 @@ int PrimalProximalHeur::compute( bool changedvars )
  valid_bound = f_max ? Inf< double >() : - Inf< double >();
  other_bound = - valid_bound;
 
- std::vector< double > sol( NumStatVar );
-
  // process pending Modification before solving - - - - - - - - - - - - - - -
 
+ // the Block and the Solver mutex are given back if anything throws
  const bool owned = f_Block->is_owned_by( f_id );
- if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) )
+ if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) ) {
+  unlock();
   throw( std::runtime_error(
    "PrimalProximalHeur::compute: unable to lock the Block" ) );
+  }
 
- process_outstanding_Modification();
+ try {
+  process_outstanding_Modification();
+  }
+ catch( ... ) {
+  if( ! owned )
+   f_Block->unlock( f_id );
+  unlock();
+  throw;
+  }
 
  if( ! owned )
   f_Block->unlock( f_id );
+
+ // sized after the Modification, which may change the binary Variable
+ std::vector< double > sol( NumStatVar );
 
  // A new solve starts without a primal incumbent unless add_solution()
  // explicitly seeded it. Clear the old pool together with its bounds:
@@ -1379,58 +1391,85 @@ void PrimalProximalHeur::process_outstanding_Modification( void )
  bool reload            = false;
  bool check_feasibility = false;
 
- while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-  ;  // try to acquire the lock, spin on failure
+ // the queue is taken whole under the lock, which is then given back: what
+ // is done below may throw, and initialize() with intPenConstrBins adds
+ // Variable to the Objective of the sub-Block, whose Modification come
+ // back to add_Modification() of this Solver, where they wait for the next
+ // call; if anything throws, those taken go back in front of them
 
- for( auto & mod : v_mod ) {
-  for( const auto & sbi : f_Block->get_nested_Blocks() ) {
-   if( mod->get_Block() != sbi )
-    continue;
-   if( dynamic_cast< C05FunctionModLin * >( mod.get() ) ) {
-    // inner-objective coefficient change: dictionaries are stale
-    reload = true;
-    }
-   else {
-    // inner-constraint change: stored Solutions may be infeasible
-    check_feasibility = true;
-    reload            = true;
+ Lst_sp_Mod mods;
+ {
+  ModLock lck( f_mod_lock );
+  mods.splice( mods.end() , v_mod );
+  }
+
+ try {
+  for( auto & mod : mods ) {
+   for( const auto & sbi : f_Block->get_nested_Blocks() ) {
+    if( mod->get_Block() != sbi )
+     continue;
+    if( dynamic_cast< C05FunctionModLin * >( mod.get() ) ) {
+     // inner-objective coefficient change: dictionaries are stale
+     reload = true;
+     }
+    else {
+     // inner-constraint change: stored Solutions may be infeasible
+     check_feasibility = true;
+     reload            = true;
+     }
     }
    }
-  }
 
- LOG_VERB( 2 )
-  *f_log << "PrimalProximalHeur::process_outstanding_Modification: "
-         << "reload = " << reload
-         << ", check_feasibility = " << check_feasibility << std::endl;
+  LOG_VERB( 2 )
+   *f_log << "PrimalProximalHeur::process_outstanding_Modification: "
+	  << "reload = " << reload
+	  << ", check_feasibility = " << check_feasibility << std::endl;
 
- if( reload && ( ! changed_penalties ) ) {
-  guts_of_destructor();
-  initialize();
-  }
-
- if( check_feasibility ) {
-  // rebuild v_best_sol keeping only the Solutions that are still feasible
-  std::vector< sol_value > v_best_sol_new;
-  v_best_sol_new.reserve( v_best_sol.size() );
-
-  for( auto & sol : v_best_sol ) {
-   sol.first->write( f_Block );
-   if( is_recovered_feasible( sol.second , false ) )
-    v_best_sol_new.push_back( sol );
-   else
-    delete sol.first;
+  if( reload && ( ! changed_penalties ) ) {
+   guts_of_destructor();
+   initialize();
    }
 
-  v_best_sol = std::move( v_best_sol_new );
-  std::make_heap( v_best_sol.begin() , v_best_sol.end() ,
-                  [ this ]( const sol_value & a , const sol_value & b ) {
-                   return( worse_sol( a , b ) );
-                   } );
+  if( check_feasibility ) {
+   // rebuild v_best_sol keeping only the Solutions that are still feasible;
+   // if write() or is_recovered_feasible() throws, the Solutions not yet
+   // examined are kept as they are, so that no deleted one is left there
+   std::vector< sol_value > v_best_sol_new;
+   v_best_sol_new.reserve( v_best_sol.size() );
+
+   const auto set_best_sol = [ & ]( void ) {
+    v_best_sol = std::move( v_best_sol_new );
+    std::make_heap( v_best_sol.begin() , v_best_sol.end() ,
+		    [ this ]( const sol_value & a , const sol_value & b ) {
+		     return( worse_sol( a , b ) );
+		     } );
+    };
+
+   auto it = v_best_sol.begin();
+   try {
+    for( ; it != v_best_sol.end() ; ++it ) {
+     it->first->write( f_Block );
+     if( is_recovered_feasible( it->second , false ) )
+      v_best_sol_new.push_back( *it );
+     else
+      delete it->first;
+     }
+    }
+   catch( ... ) {
+    // within the capacity reserved above, hence it does not allocate
+    v_best_sol_new.insert( v_best_sol_new.end() , it , v_best_sol.end() );
+    set_best_sol();
+    throw;
+    }
+
+   set_best_sol();
+   }
   }
-
- v_mod.clear();
-
- f_mod_lock.clear( std::memory_order_release );  // release the lock
+ catch( ... ) {
+  ModLock lck( f_mod_lock );
+  v_mod.splice( v_mod.begin() , mods );
+  throw;
+  }
 
  }  // end( PrimalProximalHeur::process_outstanding_Modification )
 

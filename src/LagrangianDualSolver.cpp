@@ -2366,10 +2366,8 @@ void LagrangianDualSolver::add_Modification( sp_Mod & mod )
       ( mod->get_Block() != f_Block ) ) {
    const auto i = component_of( mod->get_Block() );
    if( i < v_reweight.size() ) {
-    while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-     ;  // try to acquire lock, spin on failure
+    ModLock lck( f_mod_lock );
     v_reweight[ i ] = true;
-    f_mod_lock.clear( std::memory_order_release );  // release lock
     }
    }
 
@@ -2382,10 +2380,8 @@ void LagrangianDualSolver::add_Modification( sp_Mod & mod )
  if( ( ! v_held.empty() ) && ( ! f_held ) ) {
   const auto i = destination_of( mod.get() );
   if( i < f_nsb ) {
-   while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-    ;  // try to acquire lock, spin on failure
+   ModLock lck( f_mod_lock );  // also if push_back() throws
    v_missed[ i ].push_back( mod );
-   f_mod_lock.clear( std::memory_order_release );  // release lock
    return;
    }
   if( i > f_nsb ) {
@@ -2478,15 +2474,15 @@ void LagrangianDualSolver::hold_components( void )
 
  // the Modification kept aside while the components were given back
  std::vector< Lst_sp_Mod > missed( f_nsb );
- while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-  ;  // try to acquire lock, spin on failure
  bool any = false;
- for( Index i = 0 ; i < f_nsb ; ++i )
-  if( ! v_missed[ i ].empty() ) {
-   missed[ i ].swap( v_missed[ i ] );
-   any = true;
-   }
- f_mod_lock.clear( std::memory_order_release );  // release lock
+ {
+  ModLock lck( f_mod_lock );
+  for( Index i = 0 ; i < f_nsb ; ++i )
+   if( ! v_missed[ i ].empty() ) {
+    missed[ i ].swap( v_missed[ i ] );
+    any = true;
+    }
+  }
 
  if( ! any )
   return;
@@ -2735,15 +2731,14 @@ void LagrangianDualSolver::process_outstanding_Modification( void )
 
  Lst_sp_Mod v_mod_tmp;
 
- while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-  ;  // try to acquire lock, spin on failure
+ {
+  ModLock lck( f_mod_lock );  // also if flatten_Modification_list() throws
 
- for( auto mod : v_mod )
-  flatten_Modification_list( v_mod_tmp , mod );
+  for( auto mod : v_mod )
+   flatten_Modification_list( v_mod_tmp , mod );
 
- v_mod.clear();
-
- f_mod_lock.clear( std::memory_order_release );  // release lock
+  v_mod.clear();
+  }
 
  if( v_mod_tmp.empty() ) {  // no Modification coming directly from f_Block
   reweight_components();
@@ -2806,10 +2801,8 @@ void LagrangianDualSolver::process_outstanding_Modification( void )
  // issued; the change is refused again at each call, until it is undone
 
  const auto refuse = [ this , & v_mod_tmp ]() {
-  while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-   ;  // try to acquire lock, spin on failure
+  ModLock lck( f_mod_lock );
   v_mod.splice( v_mod.begin() , v_mod_tmp );
-  f_mod_lock.clear( std::memory_order_release );  // release lock
   };
 
  {
@@ -3585,14 +3578,14 @@ void LagrangianDualSolver::process_outstanding_Modification( void )
 void LagrangianDualSolver::reweight_components( void )
 {
  std::vector< bool > which;
- while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-  ;  // try to acquire lock, spin on failure
- if( std::find( v_reweight.begin() , v_reweight.end() , true ) !=
-     v_reweight.end() ) {
-  which = v_reweight;
-  std::fill( v_reweight.begin() , v_reweight.end() , false );
+ {
+  ModLock lck( f_mod_lock );  // also if the copy of v_reweight throws
+  if( std::find( v_reweight.begin() , v_reweight.end() , true ) !=
+      v_reweight.end() ) {
+   which = v_reweight;
+   std::fill( v_reweight.begin() , v_reweight.end() , false );
+   }
   }
- f_mod_lock.clear( std::memory_order_release );  // release lock
 
  if( which.empty() || ( ! LagrDual ) )
   return;

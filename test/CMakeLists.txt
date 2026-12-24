@@ -82,9 +82,11 @@ endif ()
 # An exception crossing compute() leaves the Block, the sub-Block and the
 # LagrangianDualSolver as they were: the costs are the original ones, a
 # GRBMILPSolver attached with it solves the Block again, the
-# LagrangianDualSolver solves again and is detached with no exception; it
-# reads BSPar-trip.txt and the files it names from the working directory,
-# and it is skipped without Gurobi
+# LagrangianDualSolver solves again and is detached with no exception;
+# then a PrimalProximalHeur whose processing of the Modification issues
+# Modification, or throws, takes them again and computes again; it reads
+# BSPar-trip.txt, BSPar-lock.txt and the files they name from the working
+# directory, and it is skipped without Gurobi
 if (TARGET SMS++::BundleSolver)
     add_executable(exception_safety_test test_exception_safety.cpp)
     target_link_libraries(exception_safety_test PRIVATE

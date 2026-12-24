@@ -231,6 +231,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `PrimalProximalHeur::process_outstanding_Modification()` takes the queue
+  of the `Modification` under `f_mod_lock` and gives it back before
+  processing it: `initialize()` with `intPenConstrBins` adds `Variable` to
+  the `Objective` of the sub-`Block`, whose `Modification` came back to
+  `add_Modification()` and spun forever on the lock held, and an exception
+  (of `add_variable()`, of `write()` on a fixed `Variable`) left it held;
+  the `Modification` taken go back to the queue if it throws, and the
+  stored solutions not yet checked stay there; `compute()` gives back the
+  `Block` and the mutex of the `Solver` if that throws, which were left
+  taken, and sizes the vector of the binary `Variable` after the
+  `Modification`, which may change their number, while it was sized before
+  them and written past its end; with a test in `exception_safety_test`
+
+- the active locks on the queue of the `Modification` of
+  `LagrangianDualSolver` are given back also when an operation under them
+  throws (say, the `std::bad_alloc` of a `push_back()`), by a scoped lock
+
 - `partial_solution_test`, `delta_cutoff_test`, `proximal_inplace_test`,
   `exception_safety_test`, `shared_components_test` and `stop_cut_test`,
   whose files solve the sub-Block and the master problem with
