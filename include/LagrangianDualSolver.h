@@ -143,6 +143,15 @@ namespace SMSpp_di_unipi_it
  *     THIS REQUIRES get_R3_Block( nullptr ) AND map_back_solution() TO
  *     WORK FOR ALL (B_i)
  *
+ * and a change of (B_i) reaches (B'_i) only if the
+ * map_forward_Modification() of (B_i) maps it. Since the copy has its own
+ * abstract representation, a :Block maps its physical Modification, by
+ * calling on (B'_i) the setter that has issued them (as UnitBlock and
+ * UCBlock do since SMS++ 0.9.0), and not its abstract ones; hence a change
+ * made to the abstract representation of (B_i) alone, e.g., a Variable
+ * fixed or a coefficient of a Constraint changed directly, is not seen by
+ * (B'_i), and the Lagrangian Dual is that of the unchanged (B_i).
+ *
  * Mathematically speaking, let \f$ K \f$ be the set of the sub-Block of (B),
  * where the k-th of them is
  * \f[

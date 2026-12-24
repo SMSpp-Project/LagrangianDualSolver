@@ -111,6 +111,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the comments say that with `int_LDSlv_iBCopy` a change of a sub-`Block`
+  reaches its copy only through its `map_forward_Modification()`, which
+  maps the physical `Modification` and not the abstract ones, so that a
+  change made to the abstract representation of the sub-`Block` alone is
+  not seen by the Lagrangian Dual
+
 - `get_dual_solution()` throws `std::logic_error` when the dual solution of
   a component that the inner Solver handles as an easy one is asked for
   (with `nullptr`, or by any `Configuration` choosing it) and
