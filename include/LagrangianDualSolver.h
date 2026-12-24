@@ -725,7 +725,14 @@ public:
   *   created with vstr_LDSl_Cfg of the Configuration that is used in the
   *   call of InnerSolver->get_var_solution() to retrieve the var solution
   *   of the Lagrangian Dual, i.e., the Lagrangian multipliers, which are a
-  *   dual solution of the original Block [see get_dual_solution()].
+  *   dual solution of the original Block [see get_dual_solution()]. The
+  *   duals of the components that the inner Solver handles as "easy" ones
+  *   are written there by that call only if the Configuration asks for
+  *   them, say a SimpleConfiguration< int > with value 1 for a BundleSolver
+  *   with intDoEasy & 6 == 6 [see BundleSolver::get_var_solution()]; if the
+  *   index is not valid (< 0, or >= vstr_LDSl_Cfg.size()) nullptr is used,
+  *   and get_dual_solution() throws if it is asked for the dual solution of
+  *   an easy component.
   *
   * - int_InnerS_WDualSCfg [-1]: the index in the "cache of Configurations"
   *   created with vstr_LDSl_Cfg of the Configuration that is used in the
@@ -1622,7 +1629,16 @@ public:
   * int_InnerS_WVarSCfg parameter, giving the index into the "cache of
   * Configuration" constructed via vstr_LDSl_Cfg; if the index provided in
   * this way is invalid (< 0, or larger than the number of Configuration
-  * available in the cache), nullptr is used.
+  * available in the cache), nullptr is used. The same call writes the dual
+  * solution of the sub-Block that the inner Solver handles as "easy"
+  * components (say, those of a BundleSolver with intDoEasy != 0), which
+  * no Solver of their own has computed, but only if the Configuration asks
+  * for it [see int_InnerS_WVarSCfg]: with nullptr it does not, and then
+  * the dual solution of an easy sub-Block cannot be written, hence
+  *
+  *     IF THE DUAL SOLUTION OF AN EASY SUB-Block IS ASKED FOR (BY ANY OF
+  *     THE \p solc BELOW, nullptr INCLUDED) AND int_InnerS_WVarSCfg IS NOT
+  *     A VALID INDEX, std::logic_error IS THROWN.
   *
   * The dual solution is actually made by different "pieces":
   *
@@ -1641,7 +1657,9 @@ public:
   * - If \p solc is nullptr, then both the dual solution of the relaxed
   *   constraints in the father Block and that of all the sub-Block is
   *   written; the calls to get_dual_solution() of the Solver of the
-  *   sub-Block happen with nullptr Configuration (meaning, all of it).
+  *   sub-Block happen with nullptr Configuration (meaning, all of it),
+  *   while that of the easy sub-Block is the one written by the inner
+  *   Solver, which requires int_InnerS_WVarSCfg [see above].
   *
   * - If \p solc is not nullptr, then it can be:
   *
@@ -2909,6 +2927,14 @@ FRowConstraint * constraint_with_index( Index i ) {
  /** nullptr if it is not a CDASolver, or if there is none. */
 
  CDASolver * component_solver( Index b ) const;
+
+ /// whether the b-th component is easy in the inner Solver
+ /** True if the inner Block of the LagBFunction of the b-th component has
+  * a father other than the LagBFunction while the components are held, as
+  * it happens when the master problem of the inner Solver (a BundleSolver)
+  * has taken it as an easy component [see v_held]. */
+
+ bool easy_component( Index b ) const;
 
  /// unlocks the components that f_Block, locked by this Solver, has locked
  /** A component stays among the sub-Block of its father while it is held,

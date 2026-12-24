@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `easy_duals_test` (CMake and makefile), which solves a small linear
+  program whose components are all easy in the `BundleSolver` and checks
+  that `get_dual_solution()` throws without `int_InnerS_WVarSCfg` and that
+  with it the duals of the components give a valid cut
+
 - `stop_cut_test`, which stops the Lagrangian Dual of a small linear
   program at its iteration limit and checks that the cut made of the bound
   and of the duals of the components is below the value at other
@@ -100,6 +105,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a node that it solves
 
 ### Changed
+
+- `get_dual_solution()` throws `std::logic_error` when the dual solution of
+  a component that the inner Solver handles as an easy one is asked for
+  (with `nullptr`, or by any `Configuration` choosing it) and
+  `int_InnerS_WVarSCfg` is not a valid index into `vstr_LDSl_Cfg`: those
+  duals are written only by `get_var_solution()` of the inner Solver with a
+  `Configuration` asking for them, and before they were silently left with
+  the values they had, say NaN, which `InvestmentFunction` then rejected;
+  the duals of the relaxed constraints alone need no such `Configuration`
+  (since SMS++ 0.9.0)
 
 - with `intRecursive`, the weight of the `Block`s relaxed above a component
   (e.g., the probability of the scenario of a unit) is put on the component

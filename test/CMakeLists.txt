@@ -146,6 +146,22 @@ if (TARGET SMS++::BundleSolver)
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 endif ()
 
+# ----- easy_duals_test ----------------------------------------------------- #
+# get_dual_solution() with every component easy in the BundleSolver: without
+# int_InnerS_WVarSCfg it throws, with it the duals of the components give a
+# valid cut; it reads BSPar-easy.txt, BSPar-easy-duals.txt and the files they
+# name from the working directory, and it is skipped without Gurobi
+if (TARGET SMS++::BundleSolver)
+    add_executable(easy_duals_test test_easy_duals.cpp)
+    target_link_libraries(easy_duals_test PRIVATE
+                          SMS++::LagrangianDualSolver
+                          SMS++::BundleSolver)
+    add_test(NAME easy_duals_test
+             COMMAND easy_duals_test
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(easy_duals_test PROPERTIES SKIP_RETURN_CODE 77)
+endif ()
+
 # ----- the label of this module's tests ------------------------------------ #
 
 # The label lets the module CI select exactly the tests exercising this module

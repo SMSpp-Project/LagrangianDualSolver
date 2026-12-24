@@ -1449,6 +1449,17 @@ CDASolver * LagrangianDualSolver::component_solver( Index b ) const
 
 /*--------------------------------------------------------------------------*/
 
+bool LagrangianDualSolver::easy_component( Index b ) const
+{
+ // the master problem of the inner Solver registers the inner Block of an
+ // easy component as a sub-Block of its own, making itself its father
+ const auto ib = v_LBF[ b ]->get_inner_block();
+ return( ib && ( ib->get_f_Block() != v_LBF[ b ] ) );
+
+ }  // end( LagrangianDualSolver::easy_component )
+
+/*--------------------------------------------------------------------------*/
+
 void LagrangianDualSolver::get_dual_solution( Configuration * solc )
 {
  if( ! LagrDual )
@@ -1464,6 +1475,12 @@ void LagrangianDualSolver::get_dual_solution( Configuration * solc )
   cfg = v_Cfg[ WVarSCfg ];
 
  InnerSolver->get_var_solution( cfg );  // call get_var_solution()
+
+ // the duals of a component that the inner Solver handles as an "easy" one
+ // are written by the inner Solver, and only by get_var_solution() with a
+ // Configuration asking for them: without any, they would stay with
+ // whatever value they had
+ const bool easy_duals = cfg;
 
  // define a Lambda which does the configuration - - - - - - - - - - - - - -
  // Notice that this lambda cannot be static in its current form, since it
@@ -1483,7 +1500,13 @@ void LagrangianDualSolver::get_dual_solution( Configuration * solc )
   std::max( max_time - InnerSolver->get_elapsed_time() , 0.0 ) :
   Inf< double >();
 
- auto lcfg = [ this , left ]( Index b , Configuration * cfg ) {
+ auto lcfg = [ this , left , easy_duals ]( Index b , Configuration * cfg ) {
+  if( ( ! easy_duals ) && easy_component( b ) )
+   throw( std::logic_error( "LagrangianDualSolver::get_dual_solution: "
+     "component " + std::to_string( b ) + " is easy in the inner Solver, "
+     "whose duals it writes only if int_InnerS_WVarSCfg is the index in "
+     "vstr_LDSl_Cfg of a Configuration that asks for them" ) );
+
   auto LSBb = v_LBF[ b ]->get_nested_Block( 0 );
 
   // a copy is made with its Variable only [see map_copy_variables()]: its
