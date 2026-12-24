@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `reweight_test` (CMake and makefile), which solves the Lagrangian Dual of
+  a small linear program, changes the weights of a component, or of its
+  sub-`Block`, with `set_weight()` and solves it again, the bound having to
+  be the optimal value with the new weights, as a solve from scratch gives
+
+- `easy_duals_test` (CMake and makefile), which solves a small linear
+  program whose components are all easy in the `BundleSolver` and checks
+  that `get_dual_solution()` throws without `int_InnerS_WVarSCfg` and that
+  with it the duals of the components give a valid cut
+
+- `stop_cut_test`, which stops the Lagrangian Dual of a small linear
+  program at its iteration limit and checks that the cut made of the bound
+  and of the duals of the components is below the value at other
+  capacities, with the components evaluated last at the returned
+  multipliers by the BundleSolver or solved there again by
+  `get_dual_solution()`
+
+- `test/makefile`, which builds `LagrangianDualSolver_unit_test`,
+  `partial_solution_test`, `delta_cutoff_test` and `proximal_inplace_test`
+  with `BundleSolver`
+
 - `strImproveBSC` of `PrimalProximalHeur`: a Solver (say, a local search)
   that starts from the incumbent, the best solution found since
   `set_Block()`, runs at the end of the first `compute()` and then only at
@@ -71,6 +92,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the one the Lagrangian Dual uses, the fixings of the Block carried over
   and the solution mapped back; `strRecoveryBCfg` does the same for the
   restricted problems of the primal recovery of `strRecoveryBSC`
+- `strRecoveryBCfg` of `PrimalProximalHeur`: the restricted problems of the
+  primal recovery of `strRecoveryBSC` are solved on a copy of the Block
+  configured by this BlockConfig, e.g., with the rows that the formulation
+  of the Lagrangian Dual leaves out, the fixings of the Block carried over
+  to the copy by position and its solution mapped back; off by default
 
 - `strNodeISCfg` of `LagrangianDualRelaxationSolver`, the file of a
   `ComputeConfig` that the inner `Solver` is given at every `compute()` after
@@ -110,6 +136,76 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `get_dual_solution()` throws `std::logic_error` when the dual solution of
+  a component that the inner Solver handles as an easy one is asked for
+  (with `nullptr`, or by any `Configuration` choosing it) and
+  `int_InnerS_WVarSCfg` is not a valid index into `vstr_LDSl_Cfg`: those
+  duals are written only by `get_var_solution()` of the inner Solver with a
+  `Configuration` asking for them, and before they were silently left with
+  the values they had, say NaN, which `InvestmentFunction` then rejected;
+  the duals of the relaxed constraints alone need no such `Configuration`
+  (since SMS++ 0.9.0)
+
+- with `intRecursive`, the weight of the `Block`s relaxed above a component
+  (e.g., the probability of the scenario of a unit) is put on the component
+  itself, times its own weight, while its `LagBFunction` holds it, and the
+  own weight is given back with the component to its father; before, it was
+  the weight of the `LagBFunction`, which the master problem of a
+  `BundleSolver` did not see, so that such a component could not be easy:
+  now the recursive dual of `TSSB_EC_CO_Test_TUB.nc4` has its units easy
+  (since SMS++ 0.9.0)
+
+- `get_dual_solution()` solves again a component with no dual solution, or
+  with one of another point, also after kStopIter and kStopTime, with no
+  time limit after kStopTime, so that the dual solution is at the
+  multipliers of the bound whatever `compute()` has returned [see
+  `CDASolver::has_dual_solution()`]; before, no component was solved again
+  after a stop, and its duals could be those of the last trial point
+
+- breaking: the weight of the Variable of a `Block` is renamed its
+  constraints weight [see `Block::set_constraints_weight()`], with no alias
+  for the old names: `LagrangianDualSolver::variable_weight()` is
+  `constraints_weight()` and `handles_variable_weight()` is
+  `handles_constraints_weight()`
+
+- the documentation of `LagrangianDualSolver` gives the convexified
+  relaxation it solves as a formula and cites Geoffrion 1974 for it, and
+  says that `int_LDSlv_NNMult` acts on the relaxed inequality rows alone, the
+  multiplier of an equality row being free with either value
+
+- the documentation of `PrimalProximalHeur` writes the proximal term of
+  `dbl_penaltyFactor`, its linearization on the binary variables and the
+  three attempts of the primal recovery as formulae, and says that 0, the
+  default, changes no cost
+
+- the documentation of `LagrangianDualRelaxationSolver` gives the product
+  score of `eStrongBranching` and the estimate of the pseudocosts of
+  `intBranchEstimate` as formulae, with their sources (Achterberg 2007,
+  Benichou et al. 1971), and that of `LagrangianDualRelaxationSolverML`
+  gives its listwise loss as a formula and cites Kingma and Ba 2015 for Adam
+
+- the message of `set_Block()` for a `ConeConstraint` of the relaxed
+  `Block`, which was refused as a static or dynamic Constraint that is not
+  a `FRowConstraint`, now names the cone, whose multiplier would lie in the
+  dual cone
+
+- `LagrangianDualRelaxationSolver` chooses the variable to branch upon, runs
+  strong branching, writes `strStrongLog`, learns the pseudocosts and gives
+  the estimates of the children through the `BranchingRule` of SMS++, which
+  holds the code that it had, with the same results; the candidates, the
+  evaluation of a child and the `LagrangianChange` of the children stay in
+  it
+- the Solver of `strRecoveryBSC` of `PrimalProximalHeur` may be any
+  Solver, since only its primal solution is read; that of
+  `strWarmStartBSC`, whose dual solution starts the multipliers, must still
+  be a `CDASolver`
+
+- `intMaxThread` of `PrimalProximalHeur` follows the convention of
+  `ThinComputeInterface`: it counts the threads of the consensus recovery
+  with the calling one, where it counted them besides it (k now gives the
+  k threads that k - 1 gave), 1 is the default and solves the components
+  one at a time, and 0 uses one thread per core
+
 - the statistics of `PrimalProximalHeur` are printed on its log at
   verbosity 3 of its own part of `intLogVerb`, rather than on `std::cout`
   when the environment variable `SFDCR_STATS` is set
@@ -146,7 +242,104 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   installed next to it, by Boost.DLL instead of `dladdr()` and
   `GetModuleHandleExW()`, with no test on the operating system
 
+- the makefiles put `LagrangianDualRelaxationSolverML` in the plugin
+  `obj/libLagrangianDualSolverML.so`, as CMake puts it in
+  `LagrangianDualSolverML`, so that the library of the module and whoever
+  links it need no Torch, which is loaded only when that Solver is asked
+  for [see `SMSppSOplugin` in `lib/makefile-shared` of SMS++]
+
 ### Fixed
+
+- `partial_solution_test`, `delta_cutoff_test`, `proximal_inplace_test`,
+  `exception_safety_test`, `shared_components_test` and `stop_cut_test`,
+  whose files solve the sub-Block and the master problem with
+  `GRBMILPSolver`, end with code 77, which `ctest` counts as a skip, in a
+  build without Gurobi, where they failed
+
+- with the sub-`Block` copied (`int_LDSlv_iBCopy` 1) the `UpdateSolver`
+  that forwards the `Modification` of each sub-`Block` to its copy is
+  unregistered from the sub-`Block`, where it is registered, and deleted
+  when the Lagrangian Dual is dismantled: it was looked for in the copy, and
+  therefore stayed registered to the sub-`Block`, so that the first change
+  of it after the `LagrangianDualSolver` was detached was forwarded to a
+  deleted copy (e.g., closing arcs of an `MCFBlock` of a depot of a
+  `PublicTransportBlock` after a `LagrangianDualSolver` had been registered
+  to it and detached crashed)
+
+- `LagrangianDualSolver`, `PrimalProximalHeur`,
+  `LagrangianDualRelaxationSolver` and `LagrangianDualRelaxationSolverML`
+  keep in view all the `set_par()` and `get_*_par()` of their base, by index
+  and by name, which those they redefine hid when the class is the static
+  type of the call (e.g., `set_par( "intMaxIter" , 5 )` did not compile)
+
+- `get_dual_solution()` solves a component again at the multipliers it
+  returns also when the dual solution of its Solver is of another point
+  [see `LagBFunction::computed_at_current_point()`], as it is when the inner
+  Solver has not evaluated it last there (e.g., a `BundleSolver` with
+  `intFrcLstSS` 0): those duals, together with the value at the returned
+  multipliers, gave no valid linearization, and an `InvestmentFunction`
+  over a `LagrangianDualSolver` stopped at a wrong design
+
+- with the sub-`Block` as components (`int_LDSlv_iBCopy` 0) shared by several
+  `LagrangianDualSolver`, the inner `Solver` of an idle one no longer queue
+  the `Modification` of the Lagrangian costs that another writes there, which
+  they never processed: `compute()` suspends them (un-registered, not
+  deleted) and their own `LagrangianDualSolver` registers them again at its
+  next `compute()` or before being detached, within the part of `compute()`
+  that an exception leaves unlocked; `shared_components_test` checks it with
+  two different configurations, one of which has a `Solver` that throws on
+  any `Modification` while the other computes; only the components that the
+  two share are suspended, and a `Solver` whose reload throws is detached
+  again, so that the next `compute()` reloads it from scratch rather than
+  registering it half-loaded
+
+- `compute()` unlocks the `LagrangianDualSolver` when the `Block` cannot be
+  locked and when the inner `Solver` throws, putting back first the original
+  objective of the sub-`Block` if they are not copied; detaching the
+  `LagrangianDualSolver` (and its destructor) no longer throws when the
+  `Block` is owned by another entity of the same thread, but puts the
+  sub-`Block` back without owning it
+
+- the Doxygen of `PrimalProximalHeur::set_par( string )` lists
+  `strRecoveryBSC`, for which "-" stands for the empty string
+- `get_lb()` and `get_ub()` of `LagrangianDualSolver` and
+  `PrimalProximalHeur` (hence of `LagrangianDualRelaxationSolver`) give the
+  infinity of `Solver.h` after `compute()` returned `kInfeasible` (+INF for
+  a minimization, -INF for a maximization) or `kUnbounded` (the opposite)
+  [see `LagrangianDualSolver::proven_bound()`]; before, they gave the bound
+  of the inner `Solver`, e.g., -INF with `kInfeasible` for a minimization
+  when the `BundleSolver` had stopped with no evaluation
+- a change of a relaxed row that carries a `Variable` of a component, e.g.,
+  of an easy component that the inner `BundleSolver` keeps in its master
+  between two `compute()`, no longer throws "Variable belonging to wrong
+  Block": the component of the `Variable` is found from the component
+  itself, not by walking its fathers up to the Lagrangian Dual
+
+- `PrimalProximalHeur::compute()` and
+  `LagrangianDualRelaxationSolver::compute()` return `kOK` when the best
+  feasible solution is within `dblRelAcc` of the bound and the Lagrangian Dual
+  has stopped with `kLowPrecision` (e.g., on an inexact oracle), whose bound is
+  valid all the same: they returned `kLowPrecision`, and the node of a
+  Branch-and-Bound was not taken as solved
+- an integral convexified solution of `PrimalProximalHeur` that fails the
+  feasibility check once its binary variables are rounded is passed to the
+  primal recovery of `strRecoveryBSC`, binaries fixed, instead of being
+  discarded: the linearizations weighted next to nothing leave a dust on the
+  continuous variables (e.g., a rate on an arc that is not used) far below
+  the accuracy of the Lagrangian Dual, and a node of a Branch-and-Bound whose
+  bound was already the optimum stayed unresolved for it
+
+- while the components are with their father, a `GroupModification` that
+  bunches up the changes of several of them, or of them and of the father,
+  as the one of a channel the father opens on itself, is split, each change
+  going to the `LagBFunction` of its component; it all went to the
+  component of its first change, whose `LagBFunction` threw "mod is from
+  unknown Block", e.g., on the ranged changes of the transportation costs
+  of a `CapacitatedFacilityLocationBlock` in its knapsack formulation
+
+- with the `makefile`, `PrimalProximalHeur` finds its default
+  `RecoveryCfg.txt` in the source tree from whatever directory the program
+  runs in, and not only from the one it was compiled from
 
 - `PrimalProximalHeur` on the sub-Block themselves (`int_LDSlv_iBCopy` 0)
   no longer leaves wrong costs to the other Solver of the Block: the

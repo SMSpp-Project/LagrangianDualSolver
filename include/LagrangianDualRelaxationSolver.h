@@ -308,10 +308,14 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
  /// the possible values of intBranchStrategy
 
  enum branch_strategy {
-  eMostFractional = 0 ,  ///< the variable with the most fractional value
-  eStrongBranching = 1 , ///< the best of intStrongCands by strong branching
-  eLearned = 2 ,         ///< the best of intStrongCands by strBranchModel
-  eOnline = 3            ///< strong branching, then a model learned online
+  /// the variable with the most fractional value
+  eMostFractional = BranchingRule::eMostFractional ,
+  /// the best of intStrongCands by strong branching
+  eStrongBranching = BranchingRule::eStrongBranching ,
+  /// the best of intStrongCands by strBranchModel
+  eLearned = BranchingRule::eLearned ,
+  /// strong branching, then a model learned online
+  eOnline = BranchingRule::eOnline
   };
 
  /// the possible values of intApplyStrategy
@@ -335,7 +339,20 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
   *   Lagrangian Dual of both children is solved (without the heuristic),
   *   the chosen one being that with the largest product of the bound
   *   improvements of its children over the node, a child found infeasible
-  *   counting as an infinite improvement;
+  *   counting as an infinite improvement, i.e., the score
+  *   \f[
+  *    s_v = \max \{ L^0_v - L , \delta \} \cdot
+  *          \max \{ L^1_v - L , \delta \}
+  *   \f]
+  *   of StrongBranching [see BranchingRule.h], \f$ L \f$ being the bound
+  *   of the node, \f$ L^0_v \f$ and \f$ L^1_v \f$ those of the two
+  *   children (the improvements taken with the sign of the sense of the
+  *   problem) and \f$ \delta = 10^{-6} \max \{ | L | , 1 \} \f$, the
+  *   product score of
+  *
+  *     T. Achterberg "Constraint Integer Programming" PhD thesis,
+  *     Technische Universitaet Berlin, 2007
+  *
   *
   * - intStrongCands [10]: the number of candidates of eStrongBranching and
   *   of eLearned, which picks the one a model learned from the data of
@@ -346,7 +363,19 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
   * - intBranchEstimate [0]: whether branch_estimates() gives the estimates
   *   of the children of each branch() [see PseudoCosts]: 0 gives none, so
   *   that a best-estimate search orders the nodes by their bounds, and 1
-  *   gives those of the pseudocosts, which are then learned;
+  *   gives those of the pseudocosts, which are then learned: the
+  *   estimate of a child is the bound of the node worsened by
+  *   \f$ \Psi^d_b \delta^d_b + \sum_{v \neq b} \min \{ \Psi^0_v
+  *   \delta^0_v , \Psi^1_v \delta^1_v \} \f$, with \f$ \Psi^d_v \f$ the
+  *   mean worsening per unit of distance observed branching on v in the
+  *   direction d and \f$ \delta^d_v \f$ the distance of v from its
+  *   rounding in that direction [see PseudoCosts in BranchingRule.h],
+  *   which is the best-estimate search of
+  *
+  *     M. Benichou, J.M. Gauthier, P. Girodet, G. Hentges, G. Ribiere,
+  *     O. Vincent "Experiments in mixed-integer linear programming"
+  *     Mathematical Programming 1(1), 76-94, 1971
+  *
   *
   * - intHeurFreq [1]: the heuristic of PrimalProximalHeur (its penalized
   *   iterations and the primal recovery) is run at the first compute()
@@ -498,6 +527,9 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
  void set_Block( Block * block ) override;
 
  using PrimalProximalHeur::set_par;  // keep the other set_par() visible
+ using PrimalProximalHeur::get_int_par;
+ using PrimalProximalHeur::get_str_par;
+ using PrimalProximalHeur::get_vstr_par;
 
  void set_par( idx_type par , int value ) override;
 
@@ -589,8 +621,10 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
   * Lagrangian Dual beyond the cutoff [see dblUpCutOff], is returned as it
   * is, the node being then fenced. A Lagrangian solution where no variable
   * branched upon [see vstrBranchGroups] is fractional leaves nothing to
-  * branch upon: if the Lagrangian Dual is solved and the best feasible
-  * solution found is within dblRelAcc of the bound [see
+  * branch upon: if the Lagrangian Dual is solved (or has stopped short of
+  * its accuracy, with kLowPrecision, e.g., on an inexact oracle, its bound
+  * being valid all the same) and the best feasible solution found is
+  * within dblRelAcc of the bound [see
   * PrimalProximalHeur::gap_closed()], which it is when the Lagrangian
   * solution is integral and feasible, the node is solved, the status is kOK
   * and branch() returns no Change; otherwise the node can be neither
@@ -764,9 +798,23 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
 
 /*--------------------------------------------------------------------------*/
  /// strong branching on the candidates [see intBranchStrategy]
+ /** By BranchingRule::strong(), the children starting from the
+  * multipliers of the node. */
 
  std::vector< StrongEval > strong_branching(
 					      const std::vector< Cand > & cands );
+
+/*--------------------------------------------------------------------------*/
+ /// the bounds of the children of the candidates, for strong branching
+ /** The BranchingRule::Evaluator that applies the two LagrangianChange of
+  * the candidate of a position in \p cands, starting from the multipliers
+  * \p cntr, solves each child within the time left to the node [see
+  * dblMaxTime] and undoes it [see child_bound()]; \p cands must outlive
+  * it. */
+
+ BranchingRule::Evaluator children(
+		 const std::vector< Cand > & cands ,
+		 const std::shared_ptr< const LagrangianChange::Center > & cntr );
 
 /*--------------------------------------------------------------------------*/
  /// append the data of strong branching to strStrongLog (if any)
@@ -792,10 +840,10 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
 /*-------------------------- PROTECTED FIELDS ------------------------------*/
 /*--------------------------------------------------------------------------*/
 
- int f_branch_strategy = eMostFractional;  ///< intBranchStrategy
- int f_strong_cands = 10;                  ///< intStrongCands
- std::string f_strong_log;                 ///< strStrongLog
- Index f_n_branch = 0;                     ///< calls of branch() so far
+ /// the choice of the candidate and the estimates of the children, with
+ /// intBranchStrategy, intStrongCands, intBranchEstimate, strStrongLog,
+ /// strBranchModel and strEstimateModel
+ BranchingRule f_rule;
 
 /*--------------------------------------------------------------------------*/
 /*--------------------- PRIVATE PART OF THE CLASS --------------------------*/
@@ -830,7 +878,8 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
 /*--------------------------------------------------------------------------*/
  /// the candidates as BranchCandidate, in the same order
  /** The second point is the Lagrangian solution, the blocks are the
-  * sub-Blocks, and the id of a candidate is its index in \p cands. */
+  * sub-Blocks, and the id of a candidate is its index k among the binary
+  * static variables, the same at all the nodes. */
 
  std::vector< BranchCandidate > describe( const std::vector< Cand > & cands )
   const;
@@ -901,23 +950,10 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
 /*--------------------------------------------------------------------------*/
 
  int f_apply_strategy = eMaster;           ///< intApplyStrategy
- std::string f_branch_model;               ///< strBranchModel
  std::vector< std::string > f_branch_groups; ///< vstrBranchGroups
- int f_branch_estimate = 0;                ///< intBranchEstimate
  int f_heur_freq = 1;                      ///< intHeurFreq
  int f_delta_cutoff = 0;                   ///< intDeltaCutOff
  Index f_ncompute = 0;                     ///< the calls to compute()
- std::string f_estimate_model;             ///< strEstimateModel
-
- /// the model of eLearned, read from strBranchModel at its first use
- LearnedBranching f_model;
-
- /// the pseudocosts of the binary variables, by their index k
- PseudoCosts f_pc;
-
- /// the priors of the pseudocosts, read from strEstimateModel at its first
- /// use
- LearnedPseudoCosts f_pc_model;
 
  std::string f_node_iscfg;                 ///< strNodeISCfg
 

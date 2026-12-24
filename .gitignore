@@ -4,6 +4,10 @@
 
 # --- Project-specific ---------------------------------------
 Main/test
+test/LagrangianDualSolver_unit_test
+test/partial_solution_test
+test/delta_cutoff_test
+test/proximal_inplace_test
 
 # --- C/C++ build artifacts ----------------------------------
 *.o

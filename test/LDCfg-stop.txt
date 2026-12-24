@@ -1,0 +1,52 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - LDCfg-stop.txt  - - - - - - - - - - - - - - -
+#
+# The ComputeConfig of the LagrangianDualSolver of test_stop_cut.cpp [see
+# BSPar-stop.txt and BSPar-stop0.txt]: that of LDCfg-sol.txt, whose
+# BundleSolver stops after 4 iterations and evaluates the components last
+# at the multipliers it returns.
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+*LDCfg-sol.txt +
+
+1  # f_diff == 1 ==> only the parameters listed below are changed
+
+2  # number of integer parameters
+
+# now all the integer parameters
+intMaxIter   4  # the BundleSolver stops after 4 iterations
+intFrcLstSS  1  # the components evaluated last at the returned point
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+* # [none]
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - END LDCfg-stop.txt  - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

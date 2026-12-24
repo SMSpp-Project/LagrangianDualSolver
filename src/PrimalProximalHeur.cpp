@@ -132,7 +132,7 @@ void PrimalProximalHeur::set_Block( Block * block )
  f_Warmed = f_WarmAtSet = false;
  f_PenRecDone = false;
  if( block && WarmOnce && ( ! WarmStartBSC.empty() ) ) {
-  auto warmstart = new_aux_solver( WarmStartBSC );
+  auto warmstart = new_warm_start_solver();
   warmstart->set_Block( block );
   warmstart->compute( false );
   if( warmstart->has_dual_solution() )
@@ -402,6 +402,11 @@ void PrimalProximalHeur::set_par( idx_type par , double value )
   // those of this algorithm; the accuracy the inner Solver solves the
   // Lagrangian Dual with is in its own ComputeConfig [see str_LDSlv_ISCfg]
   case( dblRelAcc ):      RelAcc = value; break;
+  case( dblFAccSol ):
+   if( ! std::isfinite( value ) || value < 0 )
+    throw( std::invalid_argument( "PrimalProximalHeur: invalid dblFAccSol" ) );
+   FeasTol = value;
+   break;
   case( dblMaxTime ):     MaxTime = value; break;
   default:
    LagrangianDualSolver::set_par( par , value );
@@ -415,7 +420,9 @@ void PrimalProximalHeur::set_par( idx_type par , std::string && value )
  if( par == strWarmStartBSC )
   WarmStartBSC = std::move( value );
  else if( par == strRecoveryBSC )
-  RecoveryBSC = std::move( value );
+  // ComputeConfig's text format reads whitespace-delimited strings: '-'
+  // makes the documented empty-string setting expressible in BSC files.
+  RecoveryBSC = value == "-" ? std::string() : std::move( value );
  else if( par == strPenaltyRecoveryBSC )
   PenRecBSC = std::move( value );
  else if( par == strPenaltyRecoveryBCfg )
@@ -631,6 +638,7 @@ int PrimalProximalHeur::compute( bool changedvars )
   }
 
  lock();  // lock the Solver mutex
+ f_status = kUnEval;  // the bounds are not yet those of a proof
 
  ++f_pph_calls;
 
@@ -653,6 +661,11 @@ int PrimalProximalHeur::compute( bool changedvars )
   };
 
  auto record_feasible = [ this , & sol_cmp ]( double value ) {
+  // Every insertion, including event and convexified points, uses the same
+  // gate. A recovery solver's incumbent is not a feasibility certificate
+  // for the original physical problem.
+  if( ! is_recovered_feasible( value ) )
+   return;
   // is the new value better than the current best?
   const bool better = f_max ? ( value > best_bound ) : ( value < best_bound );
   if( better )
@@ -777,7 +790,7 @@ int PrimalProximalHeur::compute( bool changedvars )
    *f_log << "PrimalProximalHeur::compute: solving the relaxation"
           << std::endl;
 
-  auto warmstart = new_aux_solver( WarmStartBSC );
+  auto warmstart = new_warm_start_solver();
   warmstart->set_Block( f_Block );
   const bool ran = give_time_left( warmstart );
   if( ran )
@@ -940,7 +953,7 @@ int PrimalProximalHeur::compute( bool changedvars )
       *f_log << "  (event) IS_INTEGER_SOL, LB = "
              << ( InnerSolver->get_lb() - addterm ) << std::endl;
 
-     if( f_Block->is_feasible() ) {
+     if( is_physical_feasible() ) {
       LOG_VERB( 2 )
        *f_log << "  (event) IS_FEASIBLE_SOL: " << value_FUNCTION
               << std::endl;
@@ -1088,13 +1101,16 @@ int PrimalProximalHeur::compute( bool changedvars )
   // BIN_VARS mode) and we are past the first iteration, or at the first one
   // if it is the only one [see f_NoHeur], which then records the point by
   // its true cost alone, with no recovery: otherwise a feasible Lagrangian
-  // solution would be lost, and a node that it solves would be left open
+  // solution would be lost, and a node that it solves would be left open.
+  // NoRecIfFeas also retains an admissible first-iteration point before
+  // convexification overwrites the continuous variables: without an
+  // auxiliary recovery that may be the only available primal incumbent.
   #ifdef BIN_VARS
-  const bool can_record = f_Block->is_feasible() && is_integer &&
-                          ( ( iters >= 1 ) || f_NoHeur );
+  const bool can_record = is_physical_feasible() && is_integer &&
+                          ( ( iters >= 1 ) || f_NoHeur || NoRecIfFeas );
   #else
-   const bool can_record = f_Block->is_feasible() &&
-                           ( ( iters >= 1 ) || f_NoHeur );
+   const bool can_record = is_physical_feasible() &&
+                           ( ( iters >= 1 ) || f_NoHeur || NoRecIfFeas );
   #endif
   if( can_record && f_NoHeur ) {
    if( const double value = solution_value() ;
@@ -1143,14 +1159,30 @@ int PrimalProximalHeur::compute( bool changedvars )
     catch( std::domain_error & ) {
      conv = false;
      }
-    if( conv )
+    if( conv ) {
      v_LagrConvSol.resize( NumStatVar );
+     // Keep the actual relaxation point for branching. Rounding a primal
+     // candidate below must not erase its original fractional coordinates,
+     // including when that rounded candidate fails physical feasibility.
+     Index k = 0;
+     for( Index index = 0 ; index < f_Block->get_number_nested_Blocks() ;
+          ++index )
+      for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar )
+       v_LagrConvSol[ k++ ] =
+        idx_to_var_sbi1[ index ][ ivar ].second->get_value();
+     }
     // an integral convexified solution that satisfies the rows of the Block
     // is a solution worth the bound (up to the accuracy of the Lagrangian
     // Dual), which closes the gap: it is recorded by its true cost. Its
     // binary Variable are integral to within 1e-6 only, and the rows of a
     // Block summing many of them would see a violation that is not there,
-    // hence they are rounded before the rows are checked
+    // hence they are rounded before the rows are checked. The continuous
+    // Variable keep the dust of the linearizations weighted next to nothing
+    // in the combination (say, a positive value where the binary one that
+    // allows it is 0), which may fail the check by far less than the
+    // accuracy of the Lagrangian Dual: then the point, binary Variable
+    // fixed at their rounded values, is passed to the primal recovery [see
+    // strRecoveryBSC], which completes the continuous ones
     if( conv && is_integer_solution() ) {
      const auto n_sub = f_Block->get_number_nested_Blocks();
      for( Index index = 0 ; index < n_sub ; ++index )
@@ -1158,18 +1190,23 @@ int PrimalProximalHeur::compute( bool changedvars )
        const auto var = idx_to_var_sbi1[ index ][ ivar ].second;
        var->set_value( std::round( var->get_value() ) );
        }
-     if( f_Block->is_feasible() )
+     bool recorded = false;
+     if( is_physical_feasible() )
       if( const double value = solution_value() ;
-	  is_recovered_feasible( value ) )
+	  is_recovered_feasible( value ) ) {
        record_feasible( value );
+       recorded = true;
+       }
+     double rec_cost;
+     if( ( ! recorded ) && recover_primal( rec_cost ) &&
+	 is_recovered_feasible( rec_cost ) )
+      record_feasible( rec_cost );
      }
     const auto n_sub = f_Block->get_number_nested_Blocks();
     Index kvar = 0;
     for( Index index = 0 ; index < n_sub ; ++index )
      for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar ) {
       const auto var = idx_to_var_sbi1[ index ][ ivar ].second;
-      if( conv )
-       v_LagrConvSol[ kvar ] = var->get_value();
       var->set_value( sol[ kvar ] );
       ++kvar;
       }
@@ -1231,7 +1268,7 @@ int PrimalProximalHeur::compute( bool changedvars )
  // since the inner Solver solves the dual of the original Block, swap
  // unbounded and infeasible return codes back to the original sense
  if( res == kUnbounded ) {
-  res = kInfeasible;
+  f_status = res = kInfeasible;
   LOG_VERB( 2 )
    *f_log << "PrimalProximalHeur::compute: INFEASIBLE, iters = "
           << ( iters - 1 ) << std::endl;
@@ -1239,7 +1276,7 @@ int PrimalProximalHeur::compute( bool changedvars )
   return( res );
   }
  if( res == kInfeasible ) {
-  res = kUnbounded;
+  f_status = res = kUnbounded;
   LOG_VERB( 2 )
    *f_log << "PrimalProximalHeur::compute: UNBOUNDED, iters = "
           << ( iters - 1 ) << std::endl;
@@ -1341,8 +1378,10 @@ int PrimalProximalHeur::compute( bool changedvars )
  // what is returned says whether the solution found is as accurate as it
  // was required to be, which is what an heuristic can promise: kOK if the
  // gap between it and the valid bound is within RelAcc, kLowPrecision if a
- // solution was found but no such guarantee comes with it
- if( res >= kError )
+ // solution was found but no such guarantee comes with it; an inner
+ // Solver that has stopped short of its own accuracy (kLowPrecision, say,
+ // an inexact oracle) still gives a valid bound, so the gap is measured
+ if( ( res >= kError ) && ( res != kLowPrecision ) )
   return( res );
 
  if( gap_closed() )
@@ -1405,7 +1444,7 @@ void PrimalProximalHeur::process_outstanding_Modification( void )
 
   for( auto & sol : v_best_sol ) {
    sol.first->write( f_Block );
-   if( f_Block->is_feasible() )
+   if( is_recovered_feasible( sol.second , false ) )
     v_best_sol_new.push_back( sol );
    else
     delete sol.first;
@@ -1447,7 +1486,7 @@ static std::filesystem::path installed_data_dir( void )
 
 /*--------------------------------------------------------------------------*/
 
-CDASolver * PrimalProximalHeur::new_aux_solver( const std::string & cfgname )
+Solver * PrimalProximalHeur::new_aux_solver( const std::string & cfgname )
 {
  // the file is looked for where it is given, i.e., after the filename
  // prefix of all Configuration if it is relative, which is where
@@ -1496,12 +1535,13 @@ CDASolver * PrimalProximalHeur::new_aux_solver( const std::string & cfgname )
                            ) );
   }
 
- auto slvr = dynamic_cast< CDASolver * >(
-                            Solver::new_Solver( bsc->get_SolverName( 0 ) ) );
- if( ! slvr ) {
+ Solver * slvr;
+ try {
+  slvr = Solver::new_Solver( bsc->get_SolverName( 0 ) );
+  }
+ catch( ... ) {
   delete bsc;
-  throw( std::runtime_error( "PrimalProximalHeur::new_aux_solver: the Solver"
-                             " in " + cfgfile + " is not a CDASolver" ) );
+  throw;
   }
 
  if( bsc->num_ComputeConfig() > 0 )
@@ -1512,6 +1552,23 @@ CDASolver * PrimalProximalHeur::new_aux_solver( const std::string & cfgname )
  return( slvr );
 
  }  // end( PrimalProximalHeur::new_aux_solver )
+
+/*--------------------------------------------------------------------------*/
+
+CDASolver * PrimalProximalHeur::new_warm_start_solver( void )
+{
+ auto slvr = new_aux_solver( WarmStartBSC );
+ auto cda = dynamic_cast< CDASolver * >( slvr );
+ if( ! cda ) {
+  delete slvr;
+  throw( std::runtime_error( "PrimalProximalHeur::new_warm_start_solver: the"
+                             " Solver in " + WarmStartBSC +
+                             " is not a CDASolver" ) );
+  }
+
+ return( cda );
+
+ }  // end( PrimalProximalHeur::new_warm_start_solver )
 
 /*--------------------------------------------------------------------------*/
 
@@ -1564,16 +1621,30 @@ double PrimalProximalHeur::recovery_reserve( void )
 
 /*--------------------------------------------------------------------------*/
 
-// what a recovered point may violate a row of the Block by, in relative
-// terms: past this it is not a point of the original problem, whatever its
-// cost says, and handing it over would call a bound what is not one
-static constexpr double kRecViol = 1e-6;
+bool PrimalProximalHeur::is_physical_feasible( void ) const
+{
+ SimpleConfiguration< double > feasibility( FeasTol );
+ return( f_Block->is_feasible( false , & feasibility ) );
+}
 
 /*--------------------------------------------------------------------------*/
 
 bool PrimalProximalHeur::is_recovered_feasible( double value ,
                                                  bool check_bound )
 {
+ if( ! std::isfinite( value ) )
+  return( false );
+
+ // The rows below include relaxed coupling constraints, but cannot see
+ // physical constraints owned by nested Blocks (e.g. a flow's delay).
+ // Check those too, using the tolerance of this heuristic rather than
+ // the unrelated accuracy of its inner dual solver.
+ if( ! is_physical_feasible() ) {
+  LOG_VERB( 1 )
+   *f_log << "  the recovered point fails physical feasibility at tolerance "
+          << FeasTol << ": discarded" << std::endl;
+  return( false );
+  }
  /* What the recovery leaves in the Block is the optimum of a restriction of
   * the original problem, hence a feasible point with its true cost: this
   * checks that it is one before it is recorded, since a point that is not
@@ -1600,9 +1671,9 @@ bool PrimalProximalHeur::is_recovered_feasible( double value ,
    }
   }
 
-  /* is_feasible() is not the question here: the Constraint the Lagrangian
-  * Dual dualizes are relaxed, and it passes over them, which is exactly
-  * where a recovered point can be wrong. The rows of the Block are
+ /* The physical check above is not sufficient: the Constraint the
+  * Lagrangian Dual dualizes are relaxed, and is_feasible() passes over
+  * them. The rows of the Block are
   * therefore measured one by one, as whoever checks a reconstruction does,
   * and the largest relative violation decides. */
 
@@ -1613,14 +1684,15 @@ bool PrimalProximalHeur::is_recovered_feasible( double value ,
    viol = Inf< double >();
    return;
    }
-  viol = std::max( viol , double( cnst.rel_viol() ) );
+  const double v = cnst.rel_viol();
+  viol = std::isfinite( v ) ? std::max( viol , v ) : Inf< double >();
   };
 
  f_Block->for_each_constraint_group( [ & see ]( const BaseGroup & group ) {
    group.for_each_as< FRowConstraint >( see ); } );
 
-    if( viol > kRecViol ) {
-  LOG_VERB( 2 )
+ if( viol > FeasTol ) {
+  LOG_VERB( 1 )
    *f_log << "  the recovered point violates the rows of the Block by "
           << viol << ": discarded" << std::endl;
   return( false );
@@ -1733,7 +1805,7 @@ bool PrimalProximalHeur::recover_primal( double & cost )
 bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
 					   const char * stage , double & cost ,
 					   const std::string & bcfg , int start ,
-					   bool mip_start , CDASolver * kept )
+					   bool mip_start , Solver * kept )
 {
  auto recovery = kept ? kept : new_aux_solver( bsc );
  const double own_time = recovery->get_dbl_par( dblMaxTime );
@@ -2055,7 +2127,7 @@ bool PrimalProximalHeur::rins_recovery( double & cost )
 
  bool ok = false;
  if( nfree > 0 )
-  ok = solve_restricted( RINSBSC , "RINS" , cost , PenRecBCfg , 0 , true );
+  ok = solve_restricted( RINSBSC , "RINS" , cost , RecBCfg , 0 , true );
 
  for( auto v : fixed )
   v->is_fixed( false , eNoMod );
@@ -2244,7 +2316,7 @@ bool PrimalProximalHeur::consensus_recovery( double & cost )
   delete recovery;
   };
 
- const Index nt = std::min( Index( std::max( MaxThread , 0 ) ) + 1 , K );
+ const Index nt = std::min( Index( max_thread( MaxThread ) ) , K );
  std::atomic< Index > next( 0 );
  std::exception_ptr error;
  std::mutex error_mutex;

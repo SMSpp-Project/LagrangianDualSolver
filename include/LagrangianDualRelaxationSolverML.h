@@ -66,9 +66,23 @@ namespace SMSpp_di_unipi_it
  *
  * i.e., the cross entropy between the distribution that the softmax of the
  * scores of the model gives on the candidates of a node and that of ten
- * times their relative strong branching scores, by intTrainEpochs epochs of
- * Adam with step dblLearnRate, and from then on it branches on the
- * candidate the model scores best. Any other value of intBranchStrategy is
+ * times their relative strong branching scores: with \f$ N \f$ the nodes
+ * kept, \f$ m( x_c ) \f$ the score the model gives to the candidate c of
+ * a node and \f$ t_c = s_c / \max_{c'} s_{c'} \in [ 0 , 1 ] \f$ its
+ * target, \f$ s_c \f$ being its strong branching score (an infinite one
+ * counting as ten times the largest finite one of the node), the loss is
+ * \f[
+ *  \frac{1}{| N |} \sum_{\text{nodes}} - \sum_c
+ *  \frac{ e^{ 10 t_c } }{ \sum_{c'} e^{ 10 t_{c'} } }
+ *  \log \frac{ e^{ m( x_c ) } }{ \sum_{c'} e^{ m( x_{c'} ) } }
+ * \f]
+ * minimized by intTrainEpochs full-batch steps of the Adam method of
+ *
+ *  D.P. Kingma, J. Ba "Adam: A Method for Stochastic Optimization"
+ *  Proceedings of ICLR 2015
+ *
+ * with step dblLearnRate, and from then on it branches on the candidate the
+ * model scores best. Any other value of intBranchStrategy is
  * that of LagrangianDualRelaxationSolver.
  *
  * The data and the model are kept in the Collection str_OnlineBranching of
@@ -179,6 +193,9 @@ class LagrangianDualRelaxationSolverML :
 /*--------------------------------------------------------------------------*/
 
  using LagrangianDualRelaxationSolver::set_par;  // keep the others visible
+ using LagrangianDualRelaxationSolver::get_int_par;
+ using LagrangianDualRelaxationSolver::get_dbl_par;
+ using LagrangianDualRelaxationSolver::get_str_par;
 
  void set_par( idx_type par , int value ) override;
 
