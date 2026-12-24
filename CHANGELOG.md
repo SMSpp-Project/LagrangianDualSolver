@@ -239,6 +239,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   owner that owns the `Block` already, and throw `std::runtime_error` when
   it cannot be locked
 
+- The components that `LagrangianDualSolver` unlocks for its inner
+  `Solver` while it keeps `f_Block` locked are checked when they are locked
+  again: one that cannot be (because another entity has taken it
+  meanwhile) throws `std::runtime_error` at once, unless an exception is
+  already leaving, rather than making a later `unlock()` of `f_Block` throw
+
 - `PrimalProximalHeur` solves the components of its consensus recovery on
   the threads that the process can create, the calling one included, when it
   cannot create all of those that `intMaxThread` asks for

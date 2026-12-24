@@ -46,6 +46,8 @@
 
 #include <cmath>
 
+#include <exception>
+
 #include <limits>
 
 #include <unordered_map>
@@ -2991,27 +2993,41 @@ FRowConstraint * constraint_with_index( Index i ) {
   * compute() had locked it and given its own id to this Solver, the
   * LagBFunction of a component, which locks it with its own id, could not:
   * the components locked by this Solver are unlocked for the lifetime of the
-  * object, and locked again after, since unlocking f_Block unlocks them. */
+  * object, and locked again after, since unlocking f_Block unlocks them.
+  *
+  * A component that cannot be locked again (because some other entity has
+  * taken it meanwhile, which f_Block, still locked, does not prevent) would
+  * make the unlock() of f_Block throw later on; hence the destructor
+  * throws std::runtime_error at once, unless an exception is already
+  * leaving the scope of the object, in which case that one is let go. */
 
  class ComponentUnlock {
   public:
   explicit ComponentUnlock( LagrangianDualSolver & lds ) : f_lds( lds ) {
-   if( lds.f_id && lds.f_Block->is_owned_by( lds.f_id ) )
+   if( lds.f_id && lds.f_Block->is_owned_by( lds.f_id ) ) {
+    f_unlocked.reserve( lds.v_component.size() );  // no throw past unlock()
     for( auto c : lds.v_component )
      if( c->is_owned_by( lds.f_id ) ) {
       c->unlock( lds.f_id );
       f_unlocked.push_back( c );
       }
+    }
    }
-  ~ComponentUnlock() {
+  ~ComponentUnlock() noexcept( false ) {
+   bool failed = false;
    for( auto c : f_unlocked )
-    c->lock( f_lds.f_id );
+    if( ! c->lock( f_lds.f_id ) )
+     failed = true;
+   if( failed && ( std::uncaught_exceptions() <= f_exceptions ) )
+    throw( std::runtime_error( "LagrangianDualSolver: unable to lock a "
+			       "component again" ) );
    }
   ComponentUnlock( const ComponentUnlock & ) = delete;
   ComponentUnlock & operator=( const ComponentUnlock & ) = delete;
   private:
   LagrangianDualSolver & f_lds;
   std::vector< Block * > f_unlocked;
+  int f_exceptions = std::uncaught_exceptions();  ///< those leaving already
   };
 
  /// holds the components for the lifetime of the object
