@@ -358,6 +358,14 @@ void PrimalProximalHeur::set_par( idx_type par , int value )
   case( intRecoveryStart ):     RecStart = ( value != 0 ); break;
   case( intRecoveryPrices ):    RecPrices = ( value != 0 ); break;
   case( intPenaltyRecoveryOnce ): PenRecOnce = ( value != 0 ); break;
+  case( intPenaltyRecoveryOrder ):
+   if( ( value < 0 ) || ( value > 1 ) )
+    throw( std::invalid_argument( "PrimalProximalHeur::set_par: "
+				  "intPenaltyRecoveryOrder is not 0 or 1" ) );
+   PenRecOrder = value;
+   if( value == 1 )
+    f_save_conv_sol = true;
+   break;
   case( intRINSFreq ):
    if( value < 0 )
     throw( std::invalid_argument( "PrimalProximalHeur::set_par: "
@@ -1104,17 +1112,6 @@ int PrimalProximalHeur::compute( bool changedvars )
   else LOG_VERB( 2 )
    *f_log << "  IS_INFEASIBLE_SOL" << std::endl;
 
-  // after the Lagrangian Dual of the original objective, the restricted
-  // problem over the binaries of smallest penalty [see strPenaltyRecoveryBSC],
-  // with intPenaltyRecoveryOnce only the first time since set_Block()
-  if( ( ! penalized ) && ( ! f_NoHeur ) &&
-      ( ! ( PenRecOnce && f_PenRecDone ) ) ) {
-   f_PenRecDone = true;
-   double rec_cost;
-   if( penalty_recovery( rec_cost ) && is_recovered_feasible( rec_cost ) )
-    record_feasible( rec_cost );
-   }
-
   // the convexified solution of the unpenalized Lagrangian Dual, if asked
   // for: get_var_solution() writes it into the Variable of the sub-Block,
   // whose binary ones are then given back the values of the Lagrangian
@@ -1177,6 +1174,18 @@ int PrimalProximalHeur::compute( bool changedvars )
       ++kvar;
       }
     }
+   }
+
+  // after the Lagrangian Dual of the original objective and its
+  // convexified solution [see intPenaltyRecoveryOrder], the restricted
+  // problem over the binaries of smallest penalty [see strPenaltyRecoveryBSC],
+  // with intPenaltyRecoveryOnce only the first time since set_Block()
+  if( ( ! penalized ) && ( ! f_NoHeur ) &&
+      ( ! ( PenRecOnce && f_PenRecDone ) ) ) {
+   f_PenRecDone = true;
+   double rec_cost;
+   if( penalty_recovery( rec_cost ) && is_recovered_feasible( rec_cost ) )
+    record_feasible( rec_cost );
    }
 
   ++iters;
@@ -1931,14 +1940,44 @@ bool PrimalProximalHeur::penalty_recovery( double & cost )
  // f_Block, and it is undone before returning
  std::vector< Index > ord( pen.size() );
  std::iota( ord.begin() , ord.end() , 0 );
- std::stable_sort( ord.begin() , ord.end() , [ & ]( Index a , Index b ) {
-   return( std::get< 2 >( pen[ a ] ) < std::get< 2 >( pen[ b ] ) ); } );
+
+ // with intPenaltyRecoveryOrder 1, the convexified value of each binary,
+ // found through idx_to_var_sbi1, which v_LagrConvSol follows
+ std::vector< double > xbar;
+ if( ( PenRecOrder == 1 ) && ( v_LagrConvSol.size() == NumStatVar ) ) {
+  std::unordered_map< const ColVariable * , double > val;
+  const auto n_sub = f_Block->get_number_nested_Blocks();
+  Index k = 0;
+  for( Index index = 0 ; index < n_sub ; ++index )
+   for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar )
+    val[ idx_to_var_sbi1[ index ][ ivar ].second ] = v_LagrConvSol[ k++ ];
+  xbar.resize( pen.size() , 0 );
+  for( Index h = 0 ; h < pen.size() ; ++h )
+   if( auto it = val.find( std::get< 0 >( pen[ h ] ) ) ; it != val.end() )
+    xbar[ h ] = it->second;
+  }
+ else
+  if( PenRecOrder == 1 )
+   LOG_VERB( 1 )
+    *f_log << "  penalty_recovery: no convexified solution, order by p1"
+           << std::endl;
+
+ if( xbar.empty() )
+  std::stable_sort( ord.begin() , ord.end() , [ & ]( Index a , Index b ) {
+    return( std::get< 2 >( pen[ a ] ) < std::get< 2 >( pen[ b ] ) ); } );
+ else
+  std::stable_sort( ord.begin() , ord.end() , [ & ]( Index a , Index b ) {
+    if( xbar[ a ] != xbar[ b ] )
+     return( xbar[ a ] > xbar[ b ] );
+    return( std::get< 2 >( pen[ a ] ) < std::get< 2 >( pen[ b ] ) ); } );
  const Index keep = Index( std::ceil( PenRecFrac * pen.size() ) );
  std::vector< ColVariable * > fixed;
+ std::vector< double > was;
  for( Index h = keep ; h < ord.size() ; ++h ) {
   const auto & [ v , p0 , p1 ] = pen[ ord[ h ] ];
   if( v->is_fixed() )
    continue;
+  was.push_back( v->get_value() );
   v->set_value( p0 == Inf< double >() ? 1 : 0 );
   v->is_fixed( true , eNoMod );
   fixed.push_back( v );
@@ -1951,8 +1990,12 @@ bool PrimalProximalHeur::penalty_recovery( double & cost )
  const bool ok = solve_restricted( PenRecBSC , "penalty" , cost ,
                                    PenRecBCfg );
 
- for( auto v : fixed )
-  v->is_fixed( false , eNoMod );
+ // the fixed binaries are freed and given back their values, which the
+ // rest of the heuristic starts from
+ for( Index h = 0 ; h < fixed.size() ; ++h ) {
+  fixed[ h ]->is_fixed( false , eNoMod );
+  fixed[ h ]->set_value( was[ h ] );
+  }
 
  return( ok );
 

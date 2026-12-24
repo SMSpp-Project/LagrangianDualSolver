@@ -46,6 +46,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `LagrangianDualSolver`, the last part of `get_dual_solution()`, which
   solves nothing
 
+- `intPenaltyRecoveryOrder` of `PrimalProximalHeur`: with 1, the binaries
+  kept free by the restricted problem of `strPenaltyRecoveryBSC` are those
+  of largest value in the convexified solution, ties by smallest penalty at
+  1, instead of by that penalty alone (0, the default); the penalty
+  recovery now runs after the convexified solution is saved, and gives the
+  binaries it fixes back their values
+
 - `intPenaltyRecoveryOnce` of `PrimalProximalHeur`: the restricted problem
   of `strPenaltyRecoveryBSC` is solved only by the first `compute()` since
   `set_Block()` that gets to it, the root of a branch-and-bound whose nodes

@@ -192,6 +192,17 @@ class PrimalProximalHeur : public LagrangianDualSolver
    * the primal recovery of strRecoveryBSC. If zero (the default), it is
    * solved at each call to compute(). */
 
+  intPenaltyRecoveryOrder ,
+  ///< how the binaries kept free by the penalty recovery are chosen
+  /**< The restricted problem of strPenaltyRecoveryBSC keeps free the share
+   * dblPenaltyRecoveryFrac of the binaries that come first in an order: if
+   * 0 (the default), by ascending penalty p_1 of fixing them at 1, ties
+   * kept in the order the components give them; if 1, by descending value
+   * \f$ \bar{x} \f$ in the convexified solution, ties by ascending p_1,
+   * so that among the many binaries with p_1 = 0 those the convexified
+   * solution most often sets at 1 come first. Without a convexified
+   * solution, 1 acts as 0. */
+
   intRINSFreq ,
   ///< how often the restricted problem of the agreeing binaries is solved
   /**< If positive, the restricted problem of strRINSBSC is solved at the
@@ -297,10 +308,11 @@ class PrimalProximalHeur : public LagrangianDualSolver
   /**< The BlockSolverConfig of the Solver that, after the Lagrangian Dual
    * of the original objective, solves the restricted problem where only the
    * share dblPenaltyRecoveryFrac of the binaries of smallest penalty at 1
-   * is free, the penalties at the current multipliers being those of
-   * Block::get_fixing_penalties() of the components; if a component gives
-   * none, nothing is solved. With the empty string, the default, there is
-   * no such problem. It is looked for as strRecoveryBSC. */
+   * [see intPenaltyRecoveryOrder] is free, the penalties at the current
+   * multipliers being those of Block::get_fixing_penalties() of the
+   * components; if a component gives none, nothing is solved. With the
+   * empty string, the default, there is no such problem. It is looked for
+   * as strRecoveryBSC. */
 
   strRecoveryBCfg ,
   ///< filename of the BlockConfig of the copy the restricted problems of
@@ -384,6 +396,7 @@ class PrimalProximalHeur : public LagrangianDualSolver
   RecStart  = get_dflt_int_par( intRecoveryStart );
   RecPrices = get_dflt_int_par( intRecoveryPrices );
   PenRecOnce = get_dflt_int_par( intPenaltyRecoveryOnce );
+  PenRecOrder = get_dflt_int_par( intPenaltyRecoveryOrder );
   RINSFreq  = get_dflt_int_par( intRINSFreq );
   RINSTol   = get_dflt_dbl_par( dblRINSAgreeTol );
   ImpAfter  = get_dflt_int_par( intImproveAfter );
@@ -471,6 +484,10 @@ class PrimalProximalHeur : public LagrangianDualSolver
   *                 strPenaltyRecoveryBSC is solved only by the first call
   *                 to compute() since set_Block() that gets to it, the root
   *                 of a branch-and-bound.
+  *
+  * - intPenaltyRecoveryOrder [0]: the order of the binaries kept free by
+  *                 the penalty recovery, 0 by ascending p_1, 1 by
+  *                 descending convexified value and then p_1.
   *
   * - intPenConstrBins [0]: whether the proximal penalty is also applied to
   *                 the binary Variable of a sub-Block that are in its
@@ -859,6 +876,7 @@ class PrimalProximalHeur : public LagrangianDualSolver
    case( intRecoveryStart ):     return( 0 );
    case( intRecoveryPrices ):    return( 0 );
    case( intPenaltyRecoveryOnce ): return( 0 );
+   case( intPenaltyRecoveryOrder ): return( 0 );
    case( intRINSFreq ):          return( 0 );
    case( intImproveAfter ):      return( 0 );
    case( intLogVerb ):          return( 0 );
@@ -916,6 +934,7 @@ class PrimalProximalHeur : public LagrangianDualSolver
    case( intRecoveryStart ):     return( RecStart ? 1 : 0 );
    case( intRecoveryPrices ):    return( RecPrices ? 1 : 0 );
    case( intPenaltyRecoveryOnce ): return( PenRecOnce ? 1 : 0 );
+   case( intPenaltyRecoveryOrder ): return( PenRecOrder );
    case( intRINSFreq ):          return( RINSFreq );
    case( intImproveAfter ):      return( ImpAfter );
    case( intMaxThread ):        return( MaxThread );
@@ -957,6 +976,8 @@ class PrimalProximalHeur : public LagrangianDualSolver
    return( intRecoveryPrices );
   if( name == "intPenaltyRecoveryOnce" )
    return( intPenaltyRecoveryOnce );
+  if( name == "intPenaltyRecoveryOrder" )
+   return( intPenaltyRecoveryOrder );
   if( name == "intRINSFreq" )
    return( intRINSFreq );
   if( name == "intImproveAfter" )
@@ -991,6 +1012,7 @@ class PrimalProximalHeur : public LagrangianDualSolver
   static const std::string _rst = "intRecoveryStart";
   static const std::string _rpr = "intRecoveryPrices";
   static const std::string _pro = "intPenaltyRecoveryOnce";
+  static const std::string _por = "intPenaltyRecoveryOrder";
   static const std::string _rif = "intRINSFreq";
   static const std::string _iaf = "intImproveAfter";
   if( idx == intUseWarmStartPSol )
@@ -1009,6 +1031,8 @@ class PrimalProximalHeur : public LagrangianDualSolver
    return( _rpr );
   if( idx == intPenaltyRecoveryOnce )
    return( _pro );
+  if( idx == intPenaltyRecoveryOrder )
+   return( _por );
   if( idx == intRINSFreq )
    return( _rif );
   if( idx == intImproveAfter )
@@ -1193,6 +1217,7 @@ class PrimalProximalHeur : public LagrangianDualSolver
  bool RecPrices = false;      ///< the recovery gets the multipliers as duals
  bool PenRecOnce = false;     ///< the penalty recovery once since set_Block()
  bool f_PenRecDone = false;   ///< the penalty recovery reached since then
+ int PenRecOrder = 0;         ///< order of the binaries it keeps free
  bool f_NoHeur = false;  ///< only the Lagrangian Dual of the original one
  bool f_PenConstr = false;    ///< some binary only in Constraint is penalized
  bool f_Seeded = false;  ///< add_solution() seeded the pool since compute()
@@ -1307,7 +1332,8 @@ class PrimalProximalHeur : public LagrangianDualSolver
 
  bool f_save_conv_sol = false;
  ///< true if compute() has to fill v_LagrConvSol, which derived classes
- ///< needing the convexified solution (say, to branch on it) set
+ ///< needing the convexified solution (say, to branch on it) set, and so
+ ///< does intPenaltyRecoveryOrder 1
 
  std::vector< LinearFunction > Funct_sbi;
  ///< copy of the (linear) inner objective Function of each sub-Block,
