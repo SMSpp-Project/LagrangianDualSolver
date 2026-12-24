@@ -527,6 +527,9 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
  void set_Block( Block * block ) override;
 
  using PrimalProximalHeur::set_par;  // keep the other set_par() visible
+ using PrimalProximalHeur::get_int_par;
+ using PrimalProximalHeur::get_str_par;
+ using PrimalProximalHeur::get_vstr_par;
 
  void set_par( idx_type par , int value ) override;
 
@@ -618,8 +621,10 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
   * Lagrangian Dual beyond the cutoff [see dblUpCutOff], is returned as it
   * is, the node being then fenced. A Lagrangian solution where no variable
   * branched upon [see vstrBranchGroups] is fractional leaves nothing to
-  * branch upon: if the Lagrangian Dual is solved and the best feasible
-  * solution found is within dblRelAcc of the bound [see
+  * branch upon: if the Lagrangian Dual is solved (or has stopped short of
+  * its accuracy, with kLowPrecision, e.g., on an inexact oracle, its bound
+  * being valid all the same) and the best feasible solution found is
+  * within dblRelAcc of the bound [see
   * PrimalProximalHeur::gap_closed()], which it is when the Lagrangian
   * solution is integral and feasible, the node is solved, the status is kOK
   * and branch() returns no Change; otherwise the node can be neither

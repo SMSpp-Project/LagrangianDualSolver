@@ -600,8 +600,11 @@ int LagrangianDualRelaxationSolver::compute( bool changedvars )
  // itself, if integral and feasible [see PrimalProximalHeur::compute()]),
  // and branch() gives no Change; otherwise it can be neither branched nor
  // fenced, and the status is kLowPrecision, as above, or that of the
- // Lagrangian Dual if it has failed
- if( ld_status != kOK )
+ // Lagrangian Dual if it has failed; a Lagrangian Dual stopped short of its
+ // accuracy (kLowPrecision, say, an inexact oracle) has a valid bound all
+ // the same, and the node is solved if the gap is closed
+ if( ( ld_status != kOK ) &&
+     ! ( ( ld_status == kLowPrecision ) && gap_closed() ) )
   return( partial );
  if( ! gap_closed() )
   return( kLowPrecision );

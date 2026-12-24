@@ -40,7 +40,9 @@
  *   one has to reach its own multiplier;
  *
  * - with intRecursive, the rows of the Block below the root, whose changes
- *   have to reach the Lagrangian Dual as those of the root do;
+ *   have to reach the Lagrangian Dual as those of the root do, and the
+ *   weights of the Block relaxed above each component, which have to be on
+ *   the component while the Lagrangian Dual holds it and not after;
  *
  * - the constant term of the Objective of the root, which has to be that of
  *   the Objective of the Lagrangian Dual, also after it changes;
@@ -68,7 +70,12 @@
  * - intRowScaling 2 and 3 (BSPar-scale.txt), with Variable whose bounds
  *   come from a BoxConstraint, from a relaxed row and from nothing, with
  *   which the factors have to be sqrt( t_i / R_i ) and 1 / R_i normalized
- *   to geometric mean 1, and 1 for a row with R_i = 0.
+ *   to geometric mean 1, and 1 for a row with R_i = 0;
+ *
+ * - the sub-Block copied (int_LDSlv_iBCopy 1), each of which has the
+ *   UpdateSolver that forwards its Modification to its copy as long as the
+ *   Solver is attached, and no Solver after it is detached, so that a
+ *   change of a sub-Block reaches no deleted copy.
  *
  * The test needs nothing but the core SMS++ and this module; the
  * Configuration files are read from the working directory.
@@ -144,6 +151,10 @@ static std::vector< double > Bounds;
 /// compute() of ProbeCDASolver, the last one at the end
 static std::vector< std::vector< int > > PushCosts;
 
+/// the weight of the Objective of each LagBFunction and of its inner Block
+/// at each compute() of ProbeCDASolver, the last one at the end
+static std::vector< std::vector< std::pair< double , double > > > Weights;
+
 /*--------------------------------------------------------------------------*/
 /*-------------------------- CLASS ProbeCDASolver --------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -190,6 +201,15 @@ class ProbeCDASolver : public CDASolver {
        ->get_int_par( LagBFunction::intPushCostToOwner ) );
   PushCosts.push_back( std::move( push ) );
 
+  std::vector< std::pair< double , double > > wgt;
+  for( auto sb : f_Block->get_nested_Blocks() ) {
+   auto o = static_cast< FRealObjective * >( sb->get_objective() );
+   auto l = static_cast< LagBFunction * >( o->get_function() );
+   wgt.emplace_back( l->get_objective_weight() ,
+		     l->get_inner_block()->get_objective_weight() );
+   }
+  Weights.push_back( std::move( wgt ) );
+
   Records.push_back( std::move( rec ) );
   Constants.push_back( lf->get_constant_term() );
   Bounds.push_back( obj->get_sense() == Objective::eMax ?
@@ -206,6 +226,7 @@ class ProbeCDASolver : public CDASolver {
 
  /// intLogVerb is kept, so that what a Solver above passes is read back
  using CDASolver::set_par;
+ using CDASolver::get_int_par;
  void set_par( idx_type par , int value ) override {
   if( par == intLogVerb )
    LogVerb = value;
@@ -813,6 +834,81 @@ static void test_recursive( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// with intRecursive, the weights of the sons of the root, 0.5 and 2, go on
+/// the components below them while the Lagrangian Dual holds them, times
+/// their own (3 for the second component of the first son), with the
+/// LagBFunction weighing 1, and the components have their own weight back
+/// when they are given back, after compute() and after the Solver is gone
+
+static void test_recursive_weights( void )
+{
+ auto b = new AbstractBlock();
+ for( Index k = 0 ; k < 2 ; ++k ) {
+  auto s = new AbstractBlock();
+  s->add_nested_Block( component( 1 , false ) );
+  s->add_nested_Block( component( 2 , false ) );
+  s->set_objective_weight( k ? 2 : 0.5 , eNoMod );
+  b->add_nested_Block( s );
+  }
+
+ auto leaf = [ & ]( Index k , Index h ) {
+  return( b->get_nested_Block( k )->get_nested_Block( h ) );
+  };
+ leaf( 0 , 1 )->set_objective_weight( 3 , eNoMod );
+
+ std::vector< Row > rows = { { -INF , 8 , 1 , 1 } ,   // the root
+			     { 2 , INF , 1 , 1 } ,    // the first son
+			     { 3 , 3 , 1 , 1 } };     // the second son
+
+ auto rl = new std::vector< FRowConstraint >( 1 );
+ set_row( ( *rl )[ 0 ] , rows[ 0 ] , leaf( 0 , 0 ) , leaf( 1 , 0 ) );
+ b->add_static_constraint( *rl , "link" );
+ empty_objective( b , false );
+
+ for( Index k = 0 ; k < 2 ; ++k ) {
+  auto s = b->get_nested_Block( k );
+  auto sl = new std::vector< FRowConstraint >( 1 );
+  set_row( ( *sl )[ 0 ] , rows[ 1 + k ] , leaf( k , 0 ) , leaf( k , 1 ) );
+  static_cast< AbstractBlock * >( s )->add_static_constraint( *sl ,
+							      "link" );
+  }
+
+ const std::vector< double > own = { 1 , 3 , 1 , 1 };
+ const std::vector< double > held = { 0.5 , 1.5 , 2 , 2 };
+ auto check_own = [ & ]( const std::string & what ) {
+  for( Index i = 0 ; i < 4 ; ++i ) {
+   auto l = leaf( i / 2 , i % 2 );
+   check( ( l->get_f_Block() == b->get_nested_Block( i / 2 ) ) &&
+	  ( l->get_objective_weight() == own[ i ] ) ,
+	  what + ": component " + std::to_string( i ) + " has weight " +
+	  std::to_string( l->get_objective_weight() ) + " instead of " +
+	  std::to_string( own[ i ] ) );
+   }
+  };
+
+ auto bsc = attach( b , "BSPar-rec.txt" );
+ check_own( "recursive weights: after set_Block()" );
+ check_dual( b , rows , false , "recursive weights: compute()" , false ,
+	     { true } );
+ const auto & w = Weights.back();
+ check( w.size() == 4 , "recursive weights: " + std::to_string( w.size() ) +
+	" components instead of 4" );
+ for( Index i = 0 ; ( i < w.size() ) && ( i < 4 ) ; ++i )
+  check( ( w[ i ].first == 1 ) && ( w[ i ].second == held[ i ] ) ,
+	 "recursive weights: within compute() component " +
+	 std::to_string( i ) + " has weight " + std::to_string( w[ i ].second ) +
+	 " and its LagBFunction " + std::to_string( w[ i ].first ) +
+	 " instead of " + std::to_string( held[ i ] ) + " and 1" );
+ check_own( "recursive weights: after compute()" );
+
+ // the Solver gone, the components are with their fathers for good
+ bsc->apply( b );
+ delete bsc;
+ check_own( "recursive weights: after the Solver is gone" );
+ delete b;
+ }
+
+/*--------------------------------------------------------------------------*/
 /// with intPushCostToOwner 0 and vintWhichPushCost { 3 , 1 , 3 } (those of
 /// BSPar-push.txt), the LagBFunction of the components 1 and 3 of 5 have
 /// intPushCostToOwner 0 and the others 1
@@ -836,6 +932,80 @@ static void test_push_cost( void )
  check( ( PushCosts.size() == 1 ) && ( PushCosts.back() == expect ) ,
 	"intPushCostToOwner with vintWhichPushCost" );
 
+ detach( b , bsc );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// with the sub-Block copied (int_LDSlv_iBCopy 1, BSPar-copy.txt) each
+/// sub-Block has the UpdateSolver that forwards its Modification to the
+/// copy, which has to go with the LagrangianDualSolver: after detaching it
+/// the sub-Block have no Solver, and a change of the cost of one of them,
+/// which would otherwise be forwarded to a deleted copy, reaches nobody;
+/// then a LagrangianDualSolver can be attached again
+
+static void test_copy_detach( void )
+{
+ // a component that can be copied, as int_LDSlv_iBCopy needs: its R3 Block
+ // with no Configuration is a component with the same cost
+ class CopyComponent : public AbstractBlock {
+  public:
+  CopyComponent( double c , Block * father = nullptr )
+   : AbstractBlock( father ) , f_c( c ) {
+   auto x = new std::vector< ColVariable >( 1 );
+   add_static_variable( *x , "x" );
+   auto obj = new FRealObjective();
+   obj->set_function( new LinearFunction(
+		    LinearFunction::v_coeff_pair( { { & ( *x )[ 0 ] , c } } ) ) );
+   obj->set_sense( Objective::eMin , eNoMod );
+   set_objective( obj );
+   }
+
+  Block * get_R3_Block( Configuration * r3bc = nullptr ,
+			Block * base = nullptr ,
+			Block * father = nullptr ) override {
+   if( r3bc || base )
+    return( AbstractBlock::get_R3_Block( r3bc , base , father ) );
+   return( new CopyComponent( f_c , father ) );
+   }
+
+  private:
+  double f_c;
+  };
+
+ const std::vector< Row > rows = { { 5 , 5 , 1 , 1 } };
+ auto b = new AbstractBlock();
+ b->add_nested_Block( new CopyComponent( 1 ) );
+ b->add_nested_Block( new CopyComponent( 2 ) );
+ auto l = new std::vector< FRowConstraint >( 1 );
+ set_row( ( *l )[ 0 ] , rows[ 0 ] , b->get_nested_Block( 0 ) ,
+	  b->get_nested_Block( 1 ) );
+ b->add_static_constraint( *l , "link" );
+ empty_objective( b , false );
+ auto bsc = attach( b , "BSPar-copy.txt" );
+ check_dual( b , rows , false , "copied sub-Block" , false , { false } );
+
+ for( Index i = 0 ; i < 2 ; ++i )
+  check( b->get_nested_Block( i )->get_registered_solvers().size() == 1 ,
+	 "copied sub-Block: sub-Block " + std::to_string( i ) + " has " +
+	 std::to_string( b->get_nested_Block( i )->get_registered_solvers()
+			 .size() ) + " Solver instead of its UpdateSolver" );
+
+ bsc->apply( b );
+ delete bsc;
+ for( Index i = 0 ; i < 2 ; ++i )
+  check( b->get_nested_Block( i )->get_registered_solvers().empty() ,
+	 "copied sub-Block: after detaching, sub-Block " + std::to_string( i ) +
+	 " has " + std::to_string( b->get_nested_Block( i )
+				   ->get_registered_solvers().size() ) +
+	 " Solver" );
+
+ auto lf = static_cast< LinearFunction * >( static_cast< FRealObjective * >(
+		      b->get_nested_Block( 0 )->get_objective() )->get_function() );
+ lf->modify_coefficient( 0 , 3 );
+
+ bsc = attach( b , "BSPar-copy.txt" );
+ check_dual( b , rows , false , "copied sub-Block attached again" , false ,
+	     { false } );
  detach( b , bsc );
  }
 
@@ -1195,9 +1365,11 @@ int main( void )
   test_objective_constant( true );
   test_dynamic_rows();
   test_recursive();
+  test_recursive_weights();
   test_box_bound_constant( false );
   test_box_bound_constant( true );
   test_push_cost();
+  test_copy_detach();
   test_heuristic_log_verbosity();
   test_row_scaling();
   test_curvature_scaling();

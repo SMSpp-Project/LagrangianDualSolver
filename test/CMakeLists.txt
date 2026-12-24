@@ -33,7 +33,7 @@ add_test(NAME ${modName}_unit_test
 # get_var_solution() and get_dual_solution() asks for, on a Block of three
 # levels whose Lagrangian Dual is solved for real by a BundleSolver and a
 # GRBMILPSolver; it reads BSPar-sol.txt and the files it names from the
-# working directory
+# working directory, and it is skipped without Gurobi
 if (TARGET SMS++::BundleSolver)
     add_executable(partial_solution_test test_partial_solution.cpp)
     target_link_libraries(partial_solution_test PRIVATE
@@ -42,6 +42,7 @@ if (TARGET SMS++::BundleSolver)
     add_test(NAME partial_solution_test
              COMMAND partial_solution_test
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(partial_solution_test PROPERTIES SKIP_RETURN_CODE 77)
 endif ()
 
 # ----- delta_cutoff_test --------------------------------------------------- #
@@ -49,7 +50,7 @@ endif ()
 # solve after a change of the costs, and solved after one that the bound
 # does not survive, with the Lagrangian Dual solved for real as in
 # partial_solution_test; it reads BSPar-delta.txt and the files it names
-# from the working directory
+# from the working directory, and it is skipped without Gurobi
 if (TARGET SMS++::BundleSolver)
     add_executable(delta_cutoff_test test_delta_cutoff.cpp)
     target_link_libraries(delta_cutoff_test PRIVATE
@@ -58,13 +59,14 @@ if (TARGET SMS++::BundleSolver)
     add_test(NAME delta_cutoff_test
              COMMAND delta_cutoff_test
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(delta_cutoff_test PROPERTIES SKIP_RETURN_CODE 77)
 endif ()
 
 # ----- proximal_inplace_test ----------------------------------------------- #
 # A PrimalProximalHeur on the sub-Block themselves leaves the Block as it
 # found it: a GRBMILPSolver attached with it gives the same optimum before
 # and after it; it reads BSPar-prox.txt and the files it names from the
-# working directory
+# working directory, and it is skipped without Gurobi
 if (TARGET SMS++::BundleSolver)
     add_executable(proximal_inplace_test test_proximal_inplace.cpp)
     target_link_libraries(proximal_inplace_test PRIVATE
@@ -73,6 +75,7 @@ if (TARGET SMS++::BundleSolver)
     add_test(NAME proximal_inplace_test
              COMMAND proximal_inplace_test
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(proximal_inplace_test PROPERTIES SKIP_RETURN_CODE 77)
 endif ()
 
 # ----- exception_safety_test ---------------------------------------------- #
@@ -80,7 +83,8 @@ endif ()
 # LagrangianDualSolver as they were: the costs are the original ones, a
 # GRBMILPSolver attached with it solves the Block again, the
 # LagrangianDualSolver solves again and is detached with no exception; it
-# reads BSPar-trip.txt and the files it names from the working directory
+# reads BSPar-trip.txt and the files it names from the working directory,
+# and it is skipped without Gurobi
 if (TARGET SMS++::BundleSolver)
     add_executable(exception_safety_test test_exception_safety.cpp)
     target_link_libraries(exception_safety_test PRIVATE
@@ -89,13 +93,15 @@ if (TARGET SMS++::BundleSolver)
     add_test(NAME exception_safety_test
              COMMAND exception_safety_test
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(exception_safety_test PROPERTIES SKIP_RETURN_CODE 77)
 endif ()
 
 # ----- shared_components_test --------------------------------------------- #
 # Two LagrangianDualSolver on the same sub-Block (int_LDSlv_iBCopy 0)
 # compute in turn: each gives its bound, and the inner Solver of the idle one
 # are suspended while the other computes; it reads BSPar-share.txt and the
-# files it names from the working directory
+# files it names from the working directory, and it is skipped without
+# Gurobi
 if (TARGET SMS++::BundleSolver)
     add_executable(shared_components_test test_shared_components.cpp)
     target_link_libraries(shared_components_test PRIVATE
@@ -104,6 +110,56 @@ if (TARGET SMS++::BundleSolver)
     add_test(NAME shared_components_test
              COMMAND shared_components_test
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(shared_components_test PROPERTIES SKIP_RETURN_CODE 77)
+endif ()
+
+# ----- stop_cut_test ------------------------------------------------------- #
+# The bound and the dual solution of a LagrangianDualSolver stopped at its
+# iteration limit: with and without bit 0 of intFrcLstSS of its BundleSolver
+# the cut made of them is below the value at other capacities; it reads
+# BSPar-stop.txt, BSPar-stop0.txt and the files they name from the working
+# directory, and it is skipped without Gurobi
+if (TARGET SMS++::BundleSolver)
+    add_executable(stop_cut_test test_stop_cut.cpp)
+    target_link_libraries(stop_cut_test PRIVATE
+                          SMS++::LagrangianDualSolver
+                          SMS++::BundleSolver)
+    add_test(NAME stop_cut_test
+             COMMAND stop_cut_test
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(stop_cut_test PROPERTIES SKIP_RETURN_CODE 77)
+endif ()
+
+# ----- primal_stages_test ------------------------------------------------- #
+# strImproveBSC and RINS of PrimalProximalHeur on small random instances of
+# the Generalized Assignment Problem: off, they change nothing, on, they
+# give feasible assignments no worse than without them, the optimum when
+# the improvement is a GRBMILPSolver on the whole Block; it reads
+# BSPar-stage.txt and the files it names from the working directory
+if (TARGET SMS++::BundleSolver)
+    add_executable(primal_stages_test test_primal_stages.cpp)
+    target_link_libraries(primal_stages_test PRIVATE
+                          SMS++::LagrangianDualSolver
+                          SMS++::BundleSolver)
+    add_test(NAME primal_stages_test
+             COMMAND primal_stages_test
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+endif ()
+
+# ----- easy_duals_test ----------------------------------------------------- #
+# get_dual_solution() with every component easy in the BundleSolver: without
+# int_InnerS_WVarSCfg it throws, with it the duals of the components give a
+# valid cut; it reads BSPar-easy.txt, BSPar-easy-duals.txt and the files they
+# name from the working directory, and it is skipped without Gurobi
+if (TARGET SMS++::BundleSolver)
+    add_executable(easy_duals_test test_easy_duals.cpp)
+    target_link_libraries(easy_duals_test PRIVATE
+                          SMS++::LagrangianDualSolver
+                          SMS++::BundleSolver)
+    add_test(NAME easy_duals_test
+             COMMAND easy_duals_test
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(easy_duals_test PROPERTIES SKIP_RETURN_CODE 77)
 endif ()
 
 # ----- the label of this module's tests ------------------------------------ #

@@ -157,6 +157,14 @@ static void test( bool max )
 
 int main( void )
 {
+ // the sub-Block and the master problems are Gurobi's [see
+ // InnerBSCfg-sol.txt and MPBCfg-sol.txt]
+ if( ! Solver::has_Solver( "GRBMILPSolver" ) ) {
+  std::cout << "GRBMILPSolver is not in this build: nothing to do"
+            << std::endl;
+  return( 77 );
+  }
+
  try {
   for( bool max : { false , true } )
    test( max );

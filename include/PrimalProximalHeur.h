@@ -179,6 +179,61 @@ class PrimalProximalHeur : public LagrangianDualSolver
    * after the root are solved from the multipliers of their father. If
    * zero (the default), it is run at each call to compute(). */
 
+  intRecoveryStart ,
+  ///< start the primal recovery from the best solution found
+  /**< If nonzero, in the stages of the primal recovery of strRecoveryBSC
+   * [see recover_primal()] the best solution in the pool, if any, is
+   * written into the Variable of the Block that the stage does not fix
+   * before the recovery Solver is compute()-d, and the values they had are
+   * written back after it, before its solution is read: in the stage
+   * "free", which fixes nothing, whatever the Solver is, and in the stages
+   * "full" and "ones" when the Solver is not a :MILPSolver (which does not
+   * read the Variable, see intRecoveryMIPStart for it), so that a heuristic
+   * that improves the point the Variable hold (say, a local search) starts
+   * from it. Not done when the recovery is solved on a copy of the Block
+   * [see strRecoveryBCfg] and in the consensus recovery. Off by default. */
+
+  intRecoveryPrices ,
+  ///< give the primal recovery the multipliers as duals
+  /**< If nonzero, before each primal recovery of strRecoveryBSC (at an
+   * iteration, and the final one) the current Lagrangian multipliers, i.e.,
+   * the last point the inner Solver has written in the Variable of the
+   * Lagrangian Dual, are written as the dual values of the relaxed
+   * Constraint, as get_dual_solution() does but solving nothing, so that a
+   * recovery Solver that reads them (say, to price its moves) finds them
+   * there; otherwise those dual values are whatever was there before.
+   * Off by default. */
+
+  intRINSFreq ,
+  ///< how often the restricted problem of the agreeing binaries is solved
+  /**< If positive, the restricted problem of strRINSBSC is solved at the
+   * compute() of position 1, 1 + intRINSFreq, 1 + 2 * intRINSFreq, ...
+   * since set_Block(), and at any other one where the incumbent [see
+   * strImproveBSC] has improved since it was last solved: the binary
+   * Variable whose value in the convexified solution of the Lagrangian Dual
+   * of the original objective (in the Lagrangian solution if there is no
+   * convexified one) is within dblRINSAgreeTol of the value in the incumbent
+   * are fixed to the latter, the others are free, and the incumbent is the
+   * MIP start, as in
+   *
+   *   E. Danna, E. Rothberg, C. Le Pape "Exploring relaxation induced
+   *   neighborhoods to improve MIP solutions" Mathematical Programming
+   *   102(1), 71-90, 2005
+   *
+   * It is not solved when there is no incumbent, when every binary agrees,
+   * when the gap is closed and when the Lagrangian Dual is beyond the
+   * cutoff. With 0, the default, it is never solved. */
+
+  intImproveAfter ,
+  ///< the calls to compute() before the improvement can first run
+  /**< The improvement of strImproveBSC runs for the first time at the end
+   * of a compute() of position larger than this since set_Block(), and no
+   * earlier than dblImproveAfter seconds after it, so that a
+   * branch-and-bound whose nodes are solved by the same Solver (say, a
+   * LagrangianDualRelaxationSolver) does not spend its time at the root on
+   * an instance that it closes fast. With 0, the default, it can run at
+   * the first one. */
+
   intLastPPHPar   ///< first allowed new int parameter for derived classes
                   /**< Convenience value for easily allow derived classes
                    * to extend the set of int algorithmic parameters. */
@@ -201,6 +256,16 @@ class PrimalProximalHeur : public LagrangianDualSolver
   * changes nothing, the heuristic being then a LagrangianDualSolver
   * followed by the primal recovery. */
 
+  dblRINSAgreeTol ,
+  ///< the most a binary may differ from the incumbent and be fixed by RINS
+  /**< A binary Variable that is not fixed is fixed in the restricted problem
+   * of strRINSBSC when its value in the convexified solution differs from
+   * its value in the incumbent by at most this; 1e-2 by default. */
+
+  dblImproveAfter ,
+  ///< the seconds since set_Block() before the improvement can first run
+  /**< As intImproveAfter, the seconds since set_Block(); 0 by default. */
+
   dblLastPPHPar   ///< first allowed new double parameter for derived classes
                   /**< Convenience value for easily allow derived classes
                    * to extend the set of double algorithmic parameters. */
@@ -221,21 +286,75 @@ class PrimalProximalHeur : public LagrangianDualSolver
   /**< The BlockSolverConfig of the Solver that computes the warm start,
    * i.e., the point the Lagrangian multipliers are initialized from. With
    * the empty string, which is the default, no warm start is done and the
-   * multipliers start from wherever set_Block() left them. */
+   * multipliers start from wherever set_Block() left them. The Solver must
+   * be a CDASolver, since its dual solution is what the multipliers start
+   * from. */
 
   strRecoveryBSC ,
   ///< filename of the BlockSolverConfig of the primal recovery
   /**< The BlockSolverConfig of the Solver that solves the restricted
    * problem the primal recovery is, i.e., the one that turns a fractional
-   * point into a feasible solution of the original problem; a Solver that
+   * point into a feasible solution of the original problem; any Solver
+   * will do, since only its primal solution is read, and one that
    * returns kLowPrecision with a solution, as a heuristic does, has
-   * recovered one. With the empty string (or '-' in a text configuration)
-   * there is no primal recovery, and
-   * the only solutions recorded are those the iterations happen to hit. A
+   * recovered one. It is also run on an integral convexified solution [see
+   * get_Lagrangian_convexified_solution()] that, its binary Variable
+   * rounded, fails the feasibility check, so that it may complete the
+   * continuous Variable of a point whose binary ones are right (a Solver
+   * that only repairs the point it is given, with no optimization, may be
+   * all that is needed there). With the empty string (or '-' in a text
+   * configuration) there is no primal recovery, and the only solutions
+   * recorded are those the iterations happen to hit. A
    * relative name is looked for after the filename prefix of the
    * Configuration, then among the data the module installs
    * (share/LagrangianDualSolver, where the default RecoveryCfg.txt is),
    * then in the source tree of the module. */
+
+  strRecoveryBCfg ,
+  ///< filename of the BlockConfig of the copy the restricted problems of
+  ///< the primal recovery are solved on
+  /**< With the empty string, the default, the restricted problems of
+   * strRecoveryBSC are solved on the Block itself, in the abstract
+   * representation its components have at that moment. Otherwise they are
+   * solved on a copy of the Block [see Block::get_R3_Block()] that this
+   * BlockConfig configures, e.g., with the rows that the formulation the
+   * Lagrangian Dual uses leaves out of the abstract representation, the
+   * fixings of the Block being carried over to the copy and its solution
+   * mapped back [see Block::map_back_solution()]; a Block that gives no
+   * copy, or a copy of different shape, leaves the problem unsolved. */
+
+  strImproveBSC ,
+  ///< filename of the BlockSolverConfig of the improvement of the incumbent
+  /**< The BlockSolverConfig of a Solver (say, a local search) that starts
+   * from the incumbent, i.e., the best solution PrimalProximalHeur has found
+   * since set_Block(), written into the Variable that are not fixed, and
+   * looks for a better one, within the time of its own dblMaxTime (capped
+   * by the time left to the heuristic). It runs at the end of the first
+   * compute() since set_Block() that intImproveAfter and dblImproveAfter
+   * allow, after the primal recovery, and then only at the end of a
+   * compute() where the incumbent has improved since its last run, whether
+   * the heuristic runs at that compute() or not [see f_NoHeur], but not
+   * when the gap is closed or the Lagrangian Dual is beyond the cutoff;
+   * with intRecoveryPrices the multipliers are first written as the duals
+   * of the relaxed Constraint. The Solver is made once
+   * and kept until the next set_Block(), so that whatever it keeps from a
+   * compute() to the next (say, a pool of solutions) is kept; it is not
+   * registered to the Block and receives no Modification, hence it has to
+   * read the Block at each compute(), as a local search does and a
+   * :MILPSolver, which loads it at the first one, does not. The incumbent
+   * is a start only, never recorded as it is: what the Solver finds is
+   * checked as the recovered points are [see is_recovered_feasible()].
+   * With the empty string, the default, there is no improvement. It is
+   * looked for as strRecoveryBSC. */
+
+  strRINSBSC ,
+  ///< filename of the BlockSolverConfig of the restricted problem of RINS
+  /**< The BlockSolverConfig of the Solver of the restricted problem of
+   * intRINSFreq, typically a :MILPSolver with a limit on the nodes, which
+   * unlike one on the time gives the same result at each run; it is solved
+   * on the copy of strRecoveryBCfg, if any, as the primal recovery is.
+   * With the empty string, the default, there is no
+   * such problem. It is looked for as strRecoveryBSC. */
 
   strLastPPHPar   ///< first allowed new str parameter for derived classes
                   /**< Convenience value for easily allow derived classes
@@ -260,6 +379,12 @@ class PrimalProximalHeur : public LagrangianDualSolver
   PenConstrBins = get_dflt_int_par( intPenConstrBins );
   NoRecIfFeas = get_dflt_int_par( intNoRecoveryIfFeasible );
   WarmOnce  = get_dflt_int_par( intWarmStartOnce );
+  RecStart  = get_dflt_int_par( intRecoveryStart );
+  RecPrices = get_dflt_int_par( intRecoveryPrices );
+  RINSFreq  = get_dflt_int_par( intRINSFreq );
+  RINSTol   = get_dflt_dbl_par( dblRINSAgreeTol );
+  ImpAfter  = get_dflt_int_par( intImproveAfter );
+  ImpAfterTime = get_dflt_dbl_par( dblImproveAfter );
   MaxThread = Solver::get_dflt_int_par( intMaxThread );
   R         = get_dflt_dbl_par( dbl_penaltyFactor );
   RelAcc    = Solver::get_dflt_dbl_par( dblRelAcc );
@@ -274,6 +399,7 @@ class PrimalProximalHeur : public LagrangianDualSolver
   // ~LagrangianDualSolver() will take care of the base-class state;
   // here we only need to release the PrimalProximalHeur-specific resources
   guts_of_destructor();
+  release_incumbent();
   }
 
 /** @} ---------------------------------------------------------------------*/
@@ -303,6 +429,11 @@ class PrimalProximalHeur : public LagrangianDualSolver
  void initialize( void );
 
 /*--------------------------------------------------------------------------*/
+ using LagrangianDualSolver::set_par;  // restore the hidden overloaded methods
+ using LagrangianDualSolver::get_int_par;
+ using LagrangianDualSolver::get_dbl_par;
+ using LagrangianDualSolver::get_str_par;
+
  /// set the int parameters of PrimalProximalHeur
  /** Set the int parameters specific of PrimalProximalHeur, and call the
   * version of LagrangianDualSolver for setting its own (which allows to
@@ -329,6 +460,16 @@ class PrimalProximalHeur : public LagrangianDualSolver
   *                 recovery are given the best solution found so far as a MIP
   *                 start (to the MILPSolver that take one).
   *
+  * - intRecoveryStart [0]: whether the stages of the primal recovery start
+  *                 from the best solution found so far, written into the
+  *                 Variable they do not fix: in the stage "free" always,
+  *                 in "full" and "ones" when the recovery Solver is not a
+  *                 :MILPSolver [see intRecoveryStart].
+  *
+  * - intRecoveryPrices [0]: whether the current Lagrangian multipliers are
+  *                 written as the duals of the relaxed Constraint before
+  *                 each primal recovery.
+  *
   * - intPenConstrBins [0]: whether the proximal penalty is also applied to
   *                 the binary Variable of a sub-Block that are in its
   *                 Constraint but not in its Objective (say, the routing
@@ -337,6 +478,15 @@ class PrimalProximalHeur : public LagrangianDualSolver
   *                 Function; a sub-Block that does not accept them (say,
   *                 ThermalUnitBlock, whose Objective has a fixed physical
   *                 layout) throws.
+  *
+  * - intRINSFreq [0]: how often the restricted problem of the binaries on
+  *                 which the convexified solution and the incumbent agree
+  *                 is solved by the Solver of strRINSBSC, 0 meaning never
+  *                 [see intRINSFreq].
+  *
+  * - intImproveAfter [0]: the number of calls to compute() since
+  *                 set_Block() before the improvement of strImproveBSC can
+  *                 run for the first time [see intImproveAfter].
   *
   * - intMaxThread [1]: maximum number of threads, the one calling compute()
   *                 included, that solve the components in the consensus
@@ -397,6 +547,14 @@ class PrimalProximalHeur : public LagrangianDualSolver
   *   primal. Both physical feasibility and relaxed coupling rows are
   *   checked; this is independent of the inner dual solver's accuracy.
   *
+  * - dblRINSAgreeTol [1e-2]: the most the value of a binary in the
+  *                     convexified solution may differ from that in the
+  *                     incumbent for RINS to fix it [see intRINSFreq].
+  *
+  * - dblImproveAfter [0]: the seconds since set_Block() before the
+  *                     improvement of strImproveBSC can run for the first
+  *                     time [see intImproveAfter].
+  *
   * - dblMaxTime [Inf]: the time the heuristic is given as a whole. Every
   *                     Solver it runs is given the minimum between its own
   *                     dblMaxTime and the time left, and is not run when
@@ -414,7 +572,8 @@ class PrimalProximalHeur : public LagrangianDualSolver
  /// set the string parameters of PrimalProximalHeur
  /** Set the string parameters specific of PrimalProximalHeur, i.e.,
   * strWarmStartBSC and strRecoveryBSC (for which "-" stands for the empty
-  * string), and call the version of LagrangianDualSolver for the others. */
+  * string), strRecoveryBCfg, strImproveBSC and strRINSBSC, and call the
+  * version of LagrangianDualSolver for the others. */
 
  void set_par( idx_type par , std::string && value ) override;
 
@@ -707,6 +866,10 @@ class PrimalProximalHeur : public LagrangianDualSolver
    case( intPenConstrBins ):     return( 0 );
    case( intNoRecoveryIfFeasible ): return( 0 );
    case( intWarmStartOnce ):     return( 0 );
+   case( intRecoveryStart ):     return( 0 );
+   case( intRecoveryPrices ):    return( 0 );
+   case( intRINSFreq ):          return( 0 );
+   case( intImproveAfter ):      return( 0 );
    case( intLogVerb ):          return( 0 );
    }
   return( LagrangianDualSolver::get_dflt_int_par( par ) );
@@ -718,6 +881,8 @@ class PrimalProximalHeur : public LagrangianDualSolver
   switch( par ) {
    case( dbl_penaltyFactor ): return( 0 );
    case( dblFAccSol ): return( 1e-6 );
+   case( dblRINSAgreeTol ):   return( 1e-2 );
+   case( dblImproveAfter ):   return( 0 );
    }
   return( LagrangianDualSolver::get_dflt_dbl_par( par ) );
   }
@@ -732,6 +897,10 @@ class PrimalProximalHeur : public LagrangianDualSolver
    return( _empty );
   if( par == strRecoveryBSC )
    return( _rec );
+  if( par == strRecoveryBCfg )
+   return( _empty );
+  if( ( par == strImproveBSC ) || ( par == strRINSBSC ) )
+   return( _empty );
   return( LagrangianDualSolver::get_dflt_str_par( par ) );
   }
 
@@ -749,6 +918,10 @@ class PrimalProximalHeur : public LagrangianDualSolver
    case( intPenConstrBins ):     return( PenConstrBins ? 1 : 0 );
    case( intNoRecoveryIfFeasible ): return( NoRecIfFeas ? 1 : 0 );
    case( intWarmStartOnce ):     return( WarmOnce ? 1 : 0 );
+   case( intRecoveryStart ):     return( RecStart ? 1 : 0 );
+   case( intRecoveryPrices ):    return( RecPrices ? 1 : 0 );
+   case( intRINSFreq ):          return( RINSFreq );
+   case( intImproveAfter ):      return( ImpAfter );
    case( intMaxThread ):        return( MaxThread );
    }
   return( LagrangianDualSolver::get_int_par( par ) );
@@ -759,6 +932,8 @@ class PrimalProximalHeur : public LagrangianDualSolver
  [[nodiscard]] double get_dbl_par( idx_type par ) const override {
   switch( par ) {
    case( dbl_penaltyFactor ): return( R );
+   case( dblRINSAgreeTol ):   return( RINSTol );
+   case( dblImproveAfter ):   return( ImpAfterTime );
    case( dblRelAcc ):         return( RelAcc );
    case( dblFAccSol ):        return( FeasTol );
    case( dblMaxTime ):        return( MaxTime );
@@ -780,6 +955,14 @@ class PrimalProximalHeur : public LagrangianDualSolver
    return( intNoRecoveryIfFeasible );
   if( name == "intWarmStartOnce" )
    return( intWarmStartOnce );
+  if( name == "intRecoveryStart" )
+   return( intRecoveryStart );
+  if( name == "intRecoveryPrices" )
+   return( intRecoveryPrices );
+  if( name == "intRINSFreq" )
+   return( intRINSFreq );
+  if( name == "intImproveAfter" )
+   return( intImproveAfter );
   return( LagrangianDualSolver::int_par_str2idx( name ) );
   }
 
@@ -789,6 +972,10 @@ class PrimalProximalHeur : public LagrangianDualSolver
   const override {
   if( name == "dbl_penaltyFactor" )
    return( dbl_penaltyFactor );
+  if( name == "dblRINSAgreeTol" )
+   return( dblRINSAgreeTol );
+  if( name == "dblImproveAfter" )
+   return( dblImproveAfter );
   return( LagrangianDualSolver::dbl_par_str2idx( name ) );
   }
 
@@ -801,6 +988,10 @@ class PrimalProximalHeur : public LagrangianDualSolver
   static const std::string _pcb = "intPenConstrBins";
   static const std::string _nrf = "intNoRecoveryIfFeasible";
   static const std::string _wso = "intWarmStartOnce";
+  static const std::string _rst = "intRecoveryStart";
+  static const std::string _rpr = "intRecoveryPrices";
+  static const std::string _rif = "intRINSFreq";
+  static const std::string _iaf = "intImproveAfter";
   if( idx == intUseWarmStartPSol )
    return( _ws );
   if( idx == intRecoveryMIPStart )
@@ -811,6 +1002,14 @@ class PrimalProximalHeur : public LagrangianDualSolver
    return( _nrf );
   if( idx == intWarmStartOnce )
    return( _wso );
+  if( idx == intRecoveryStart )
+   return( _rst );
+  if( idx == intRecoveryPrices )
+   return( _rpr );
+  if( idx == intRINSFreq )
+   return( _rif );
+  if( idx == intImproveAfter )
+   return( _iaf );
   return( LagrangianDualSolver::int_par_idx2str( idx ) );
   }
 
@@ -819,8 +1018,14 @@ class PrimalProximalHeur : public LagrangianDualSolver
  [[nodiscard]] const std::string & dbl_par_idx2str( idx_type idx )
   const override {
   static const std::string _pf = "dbl_penaltyFactor";
+  static const std::string _rat = "dblRINSAgreeTol";
+  static const std::string _iat = "dblImproveAfter";
   if( idx == dbl_penaltyFactor )
    return( _pf );
+  if( idx == dblRINSAgreeTol )
+   return( _rat );
+  if( idx == dblImproveAfter )
+   return( _iat );
   return( LagrangianDualSolver::dbl_par_idx2str( idx ) );
   }
 
@@ -832,6 +1037,12 @@ class PrimalProximalHeur : public LagrangianDualSolver
    return( WarmStartBSC );
   if( par == strRecoveryBSC )
    return( RecoveryBSC );
+  if( par == strRecoveryBCfg )
+   return( RecBCfg );
+  if( par == strImproveBSC )
+   return( ImproveBSC );
+  if( par == strRINSBSC )
+   return( RINSBSC );
   return( LagrangianDualSolver::get_str_par( par ) );
   }
 
@@ -843,6 +1054,12 @@ class PrimalProximalHeur : public LagrangianDualSolver
    return( strWarmStartBSC );
   if( name == "strRecoveryBSC" )
    return( strRecoveryBSC );
+  if( name == "strRecoveryBCfg" )
+   return( strRecoveryBCfg );
+  if( name == "strImproveBSC" )
+   return( strImproveBSC );
+  if( name == "strRINSBSC" )
+   return( strRINSBSC );
   return( LagrangianDualSolver::str_par_str2idx( name ) );
   }
 
@@ -852,6 +1069,15 @@ class PrimalProximalHeur : public LagrangianDualSolver
   const override {
   static const std::string _ws = "strWarmStartBSC";
   static const std::string _rc = "strRecoveryBSC";
+  static const std::string _rb = "strRecoveryBCfg";
+  static const std::string _ib = "strImproveBSC";
+  static const std::string _ri = "strRINSBSC";
+  if( idx == strRecoveryBCfg )
+   return( _rb );
+  if( idx == strImproveBSC )
+   return( _ib );
+  if( idx == strRINSBSC )
+   return( _ri );
   if( idx == strWarmStartBSC )
    return( _ws );
   if( idx == strRecoveryBSC )
@@ -947,6 +1173,8 @@ class PrimalProximalHeur : public LagrangianDualSolver
  bool WarmOnce = false;       ///< warm start only once [see intWarmStartOnce]
  bool f_Warmed = false;       ///< the warm start ran since set_Block()
  bool f_WarmAtSet = false;    ///< set_Block() did it, compute() not yet run
+ bool RecStart = false;       ///< the recovery starts from the best one
+ bool RecPrices = false;      ///< the recovery gets the multipliers as duals
  bool f_NoHeur = false;  ///< only the Lagrangian Dual of the original one
  bool f_PenConstr = false;    ///< some binary only in Constraint is penalized
  bool f_Seeded = false;  ///< add_solution() seeded the pool since compute()
@@ -970,7 +1198,24 @@ class PrimalProximalHeur : public LagrangianDualSolver
  std::string WarmStartBSC;  ///< BlockSolverConfig of the warm start
 
  std::string RecoveryBSC = "RecoveryCfg.txt";
+ std::string RecBCfg;    ///< the same for the primal recovery
  ///< BlockSolverConfig of the primal recovery
+
+ std::string ImproveBSC;  ///< BlockSolverConfig of the improvement
+ std::string RINSBSC;     ///< BlockSolverConfig of the RINS problem
+ int RINSFreq = 0;        ///< how often the RINS problem is solved
+ double RINSTol = 1e-2;   ///< the agreement tolerance of RINS
+ int ImpAfter = 0;        ///< the calls before the first improvement
+ double ImpAfterTime = 0; ///< the seconds before the first improvement
+
+ Solver * f_improver = nullptr;     ///< the Solver of ImproveBSC, kept
+ Solution * f_incumbent = nullptr;  ///< the best solution since set_Block()
+ double f_inc_value = 0;            ///< its value
+ double f_imp_value = 0;   ///< that of the incumbent at the last improvement
+ double f_rins_value = 0;  ///< that of the incumbent at the last RINS
+ bool f_imp_ran = false;   ///< the improvement ran since set_Block()
+ Index f_pph_calls = 0;    ///< the calls to compute() since set_Block()
+ std::chrono::steady_clock::time_point f_set_time;  ///< that of set_Block()
 
  // working state - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
@@ -1108,7 +1353,11 @@ class PrimalProximalHeur : public LagrangianDualSolver
   * f_Block, so it cannot interfere with PrimalProximalHeur itself (which is
   * already attached to f_Block); the caller owns it and must delete it. */
 
- CDASolver * new_aux_solver( const std::string & cfgname );
+ Solver * new_aux_solver( const std::string & cfgname );
+
+ /// the Solver of strWarmStartBSC, which must be a CDASolver
+
+ CDASolver * new_warm_start_solver( void );
 
  /// the time kept for the final recovery out of MaxTime [see dblMaxTime]
 
@@ -1145,9 +1394,81 @@ class PrimalProximalHeur : public LagrangianDualSolver
   * at 1 fixed, and then with none fixed; each of these problems is still a
   * restriction of the original one, and false is returned only if the last
   * one has no solution either. The fixing is done with eNoMod and undone
-  * before returning, so it is invisible to any other Solver. */
+  * before returning, so it is invisible to any other Solver. The stages are
+  * "full" (every binary fixed), "ones" (those at 1 fixed) and "free" (none
+  * fixed); with intRecoveryPrices the multipliers are first written as the
+  * duals of the relaxed Constraint, and with intRecoveryStart the stages
+  * start from the best solution found so far [see intRecoveryStart]. */
 
  bool recover_primal( double & cost );
+
+/*--------------------------------------------------------------------------*/
+ /// solves the restricted problem of the fixings in place, by a Solver of bsc
+ /** Gives the components their true costs on the binary Variable, solves
+  * f_Block (whose binaries fixed are bounds) with the first Solver of the
+  * BlockSolverConfig of the file \p bsc, and on success writes the cost of
+  * the solution in \p cost and leaves it in the Variable; \p stage only
+  * names the attempt in the log. With a nonempty \p bcfg the problem is
+  * solved on a copy of f_Block configured by the BlockConfig of that file,
+  * which receives the fixings of f_Block and whose solution is mapped back
+  * into it [see strRecoveryBCfg]. With \p start == 1 the best
+  * solution found so far is written into the Variable of f_Block that are
+  * not fixed before the Solver is compute()-d, if it is not a :MILPSolver,
+  * with \p start == 2 whatever it is, and the values they had are written
+  * back after it [see intRecoveryStart]; not with a copy. The best
+  * solution is that of best_start(). With \p mip_start it is given as a
+  * MIP start to a :MILPSolver whatever intRecoveryMIPStart says. With a
+  * nonnull \p kept that Solver is used instead of one of \p bsc, and it is
+  * neither deleted nor given another dblMaxTime than its own. */
+
+ bool solve_restricted( const std::string & bsc , const char * stage ,
+			double & cost , const std::string & bcfg = {} ,
+			int start = 0 , bool mip_start = false ,
+			Solver * kept = nullptr );
+
+/*--------------------------------------------------------------------------*/
+ /// the restricted problem of the binaries on which RINS agrees
+ /** Fixes with eNoMod each binary Variable that is not fixed and whose
+  * value in the convexified solution (the Lagrangian one if there is none)
+  * is within dblRINSAgreeTol of its value in the incumbent to the latter,
+  * solves the restricted problem with the Solver of strRINSBSC and the
+  * incumbent as MIP start [see solve_restricted()] and undoes the fixing;
+  * returns false, having solved nothing, if there is no incumbent or no
+  * binary is left free. */
+
+ bool rins_recovery( double & cost );
+
+/*--------------------------------------------------------------------------*/
+ /// the improvement of the incumbent by the Solver of strImproveBSC
+ /** Runs the Solver of strImproveBSC, made at the first call and kept, from
+  * the incumbent [see solve_restricted()]; returns what solve_restricted()
+  * does. */
+
+ bool improve_incumbent( double & cost );
+
+/*--------------------------------------------------------------------------*/
+ /// the best solution to start a recovery from
+ /** The better of the best solution in the pool of this compute() and the
+  * incumbent, nullptr if there is neither; the incumbent is only kept when
+  * strImproveBSC or intRINSFreq ask for it. */
+
+ Solution * best_start( void ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// makes the best solution in the pool the incumbent, if it is better
+ /** Only when strImproveBSC or intRINSFreq ask for an incumbent. */
+
+ void keep_incumbent( void );
+
+/*--------------------------------------------------------------------------*/
+ /// whether the incumbent is better than \p value by more than a tolerance
+
+ bool incumbent_better( double value ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// deletes the incumbent and the Solver of strImproveBSC
+
+ void release_incumbent( void );
 
 /*--------------------------------------------------------------------------*/
  /// the current point as a feasible solution, without recovery
