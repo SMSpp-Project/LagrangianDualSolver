@@ -13,7 +13,7 @@
 # module name
 NAME = LagrangianDualSolver_unit_test partial_solution_test \
 	delta_cutoff_test proximal_inplace_test exception_safety_test \
-	shared_components_test stop_cut_test
+	shared_components_test stop_cut_test primal_stages_test
 
 # basic directory
 DIR = .
@@ -108,6 +108,9 @@ $(DIR)/shared_components_test: $(MOBJ) $(DIR)/test_shared_components.o
 $(DIR)/stop_cut_test: $(MOBJ) $(DIR)/test_stop_cut.o
 	$(CC) -o $@ $(DIR)/test_stop_cut.o $(MOBJ) $(MLIB) $(SW)
 
+$(DIR)/primal_stages_test: $(MOBJ) $(DIR)/test_primal_stages.o
+	$(CC) -o $@ $(DIR)/test_primal_stages.o $(MOBJ) $(MLIB) $(SW)
+
 # dependencies: every .o from its .cpp + every recursively included .h- - - -
 
 # include directives
@@ -137,6 +140,9 @@ $(DIR)/test_shared_components.o: $(DIR)/test_shared_components.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 $(DIR)/test_stop_cut.o: $(DIR)/test_stop_cut.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_primal_stages.o: $(DIR)/test_primal_stages.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 # distclean target- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

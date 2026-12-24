@@ -20,6 +20,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `partial_solution_test`, `delta_cutoff_test` and `proximal_inplace_test`
   with `BundleSolver`
 
+- `strImproveBSC` of `PrimalProximalHeur`: a Solver (say, a local search)
+  that starts from the incumbent, the best solution found since
+  `set_Block()`, runs at the end of the first `compute()` and then only at
+  the end of a `compute()` where the incumbent has improved since its last
+  run, also where `intHeurFreq` of `LagrangianDualRelaxationSolver` skips
+  the heuristic; the Solver is made once and kept until the next
+  `set_Block()`, so that what it keeps between calls (a pool of solutions)
+  survives; off by default
+
+- `intImproveAfter` and `dblImproveAfter` of `PrimalProximalHeur`: the
+  first run of the improvement of `strImproveBSC` waits for more than
+  `intImproveAfter` calls to `compute()` and for `dblImproveAfter` seconds
+  since `set_Block()`, so that a branch-and-bound does not spend the time
+  of a local search at the root of an instance it closes fast; 0, the
+  default, runs it at the first call as before
+
+- `strRINSBSC`, `intRINSFreq` and `dblRINSAgreeTol` of `PrimalProximalHeur`:
+  every `intRINSFreq` calls to `compute()` since `set_Block()`, and when the
+  incumbent has improved, the restricted problem where the binaries whose
+  value in the convexified solution is within `dblRINSAgreeTol` of that in
+  the incumbent are fixed to it, the others free, is solved by the Solver of
+  `strRINSBSC` with the incumbent as MIP start (RINS of Danna, Rothberg and
+  Le Pape), e.g., a `:MILPSolver` with a limit on the nodes; off by default
+
+- `intRecoveryStart` of `PrimalProximalHeur`: the stages of the primal
+  recovery of `strRecoveryBSC` start from the best solution found so far,
+  written into the Variables they do not fix and taken back after the
+  Solver has run: the stage "free" whatever the Solver is, the stages
+  "full" and "ones" when it is not a `:MILPSolver`, so that a heuristic that
+  improves the point the Variables hold starts from it
+
+- `intRecoveryPrices` of `PrimalProximalHeur`: before each primal recovery
+  the current Lagrangian multipliers are written as the duals of the
+  relaxed constraints, by `write_relaxed_duals()` of
+  `LagrangianDualSolver`, the last part of `get_dual_solution()`, which
+  solves nothing
+
+- `strRecoveryBCfg` of `PrimalProximalHeur`: the restricted problems of the
+  primal recovery of `strRecoveryBSC` are solved on a copy of the Block
+  configured by this BlockConfig, e.g., with the rows that the formulation
+  of the Lagrangian Dual leaves out, the fixings of the Block carried over
+  to the copy by position and its solution mapped back; off by default
+
 - `strNodeISCfg` of `LagrangianDualRelaxationSolver`, the file of a
   `ComputeConfig` that the inner `Solver` is given at every `compute()` after
   the first one since `set_Block()`, i.e., at the nodes of a Branch-and-Bound
