@@ -619,10 +619,14 @@ int LagrangianDualRelaxationSolver::compute( bool changedvars )
 
 Solution * LagrangianDualRelaxationSolver::get_Solution( Configuration * solc )
 {
- f_Block->lock( this );
+ // the Block is given back also if writing the solution throws
+ BlockLock lck( f_Block , this );
+ if( ! lck )
+  throw( std::runtime_error( "LagrangianDualRelaxationSolver::get_Solution: "
+			     "unable to lock the Block" ) );
  LagrangianDualSolver::get_var_solution( solc );
  auto solution = f_Block->get_Solution( solc , false );  // loaded
- f_Block->unlock( this );
+ lck.unlock();
  return( solution );
  }
 
@@ -637,10 +641,15 @@ Solution * LagrangianDualRelaxationSolver::get_true_solution(
   return( v_best_sol.front().first->clone() );  // the caller owns it
   }
 
- f_Block->lock( this );
+ // the Block is given back also if writing the solution throws
+ BlockLock lck( f_Block , this );
+ if( ! lck )
+  throw( std::runtime_error(
+	      "LagrangianDualRelaxationSolver::get_true_solution: unable to "
+	      "lock the Block" ) );
  get_true_var_solution( solc );
  auto solution = f_Block->get_Solution( solc , false );  // loaded
- f_Block->unlock( this );
+ lck.unlock();
  return( solution );
  }
 

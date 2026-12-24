@@ -231,6 +231,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `LagrangianDualSolver::set_Block()` gives the lock of the `Block` back
+  also when it refuses the `Block` by an exception, which left it locked
+  forever, and so do `LagrangianDualRelaxationSolver::get_Solution()` and
+  `get_true_solution()` when writing the solution throws (by the
+  `BlockLock` of SMS++); the last two no longer give back the lock of an
+  owner that owns the `Block` already, and throw `std::runtime_error` when
+  it cannot be locked
+
 - `PrimalProximalHeur` solves the components of its consensus recovery on
   the threads that the process can create, the calling one included, when it
   cannot create all of those that `intMaxThread` asks for

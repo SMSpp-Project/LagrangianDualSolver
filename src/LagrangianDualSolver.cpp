@@ -227,8 +227,10 @@ void LagrangianDualSolver::set_Block( Block * block )
  // lock the Block - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  
- bool owned = f_Block->is_owned_by( f_id );
- if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) )
+ // the Block is given back however this method is left, also by one of
+ // the exceptions that refuse a Block below
+ BlockLock lck( f_Block , f_id );
+ if( ! lck )
   throw( std::runtime_error(
                        "LagrangianDualSolver: unable to lock the Block" ) );
 
@@ -758,8 +760,7 @@ void LagrangianDualSolver::set_Block( Block * block )
  for( auto lbf : v_LBF )
   lbf->set_id();
 
- if( ! owned )
-  f_Block->unlock( f_id );
+ lck.unlock();
 
  // BlockSolverConfig-ure the individual inner Block - - - - - - - - - - - - -
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
