@@ -1759,7 +1759,8 @@ public:
   * easy sub-Block whose classname() is in vstr_LDSl_LagrSol they are replaced
   * by those that the Solver of str_LagBF_BSCfg finds at the multipliers of
   * the bound, solving the sub-Block at each call; if it gives no dual
-  * solution, those of the master problem are left.
+  * solution, those of the master problem are left, which the log says if
+  * there is one [see set_log()].
   *
   * The dual solution is actually made by different "pieces":
   *

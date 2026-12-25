@@ -2859,6 +2859,10 @@ void LagrangianDualSolver::write_Lagrangian_solution( Index b ,
    slv->get_var_solution();
   else if( cslv && cslv->has_dual_solution() )
    write_component_duals( b , cslv , cfg );
+  else if( f_log )
+   *f_log << "LagrangianDualSolver::get_dual_solution: the Solver of "
+	  << "component " << b << " gives no dual solution, the duals of "
+	  << "the last master problem are left" << std::endl;
   }
  catch( ... ) {
   restore();
