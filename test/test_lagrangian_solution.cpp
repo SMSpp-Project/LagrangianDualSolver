@@ -24,7 +24,9 @@
  *   after 5, where y is not nearly 0, with all the components hard and with
  *   the first two easy, in the master problem as they are or through a copy
  *   (bit 4 of intDoEasy), get_var_solution() being called before any
- *   get_dual_solution() or after it;
+ *   get_dual_solution() or after it. The dual of x_k <= u_k is
+ *   min{ 0 , c_k - y } too, which that of the master problem is not after 3
+ *   iterations;
  *
  * - no trace is left: the dual solution is the same before and after, and
  *   the master problem sees no Modification of the easy components;
@@ -251,6 +253,10 @@ static int check( bool lagr , int easy , int iter )
 	 " costs " + std::to_string( ek ) +
 	 " more than the optimum at y = " + std::to_string( y ) );
   excess += ek;
+  if( lagr && ( std::abs( std::abs( pi[ k ] ) + best ) > 1e-7 ) )
+   fail( "the dual of cap" + std::to_string( k ) + " is " +
+	 std::to_string( pi[ k ] ) +
+	 " and not that at y = " + std::to_string( y ) );
   }
  if( std::abs( bound - solver->get_lb() ) > 1e-7 )
   fail( "the multiplier is not that of the bound" );

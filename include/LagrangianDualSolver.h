@@ -1016,7 +1016,9 @@ public:
   * - vstr_LDSl_LagrSol [empty]: the classname() of the sub-Block where
   *   get_var_solution() writes, rather than the solution of the
   *   "convexified" problem, an optimal solution of the Lagrangian
-  *   relaxation at the multipliers of the bound [see get_var_solution()].
+  *   relaxation at the multipliers of the bound [see get_var_solution()],
+  *   and where get_dual_solution() writes the dual solution at the same
+  *   multipliers also if the sub-Block is an "easy" component.
   *
   * Any other parameter is one of the inner Solver, to which it is given;
   * this is the case, e.g., of the classname() of the components that a
@@ -1567,7 +1569,9 @@ public:
   * The dual solution is at the multipliers of the bound also after
   * kStopIter and kStopTime [see CDASolver::has_dual_solution()], since
   * get_dual_solution() solves again there a component whose last solve has
-  * been at another point, whatever compute() has returned. */
+  * been at another point, whatever compute() has returned. That of an
+  * "easy" component is that of the last master problem instead, unless its
+  * classname() is in vstr_LDSl_LagrSol [see get_dual_solution()]. */
 
  bool has_dual_solution( void ) override {
   return( InnerSolver->has_var_solution() );
@@ -1686,6 +1690,15 @@ public:
   *     THE \p solc BELOW, nullptr INCLUDED) AND int_InnerS_WVarSCfg IS NOT
   *     A VALID INDEX, std::logic_error IS THROWN.
   *
+  * These duals are those of the last master problem, i.e., at the last point
+  * it has given, which is not that of the bound if the inner Solver has
+  * stopped before the optimum: they give no subgradient of the bound with
+  * respect to the data of the sub-Block, such as the size of a unit. For the
+  * easy sub-Block whose classname() is in vstr_LDSl_LagrSol they are replaced
+  * by those that the Solver of str_LagBF_BSCfg finds at the multipliers of
+  * the bound, solving the sub-Block at each call; if it gives no dual
+  * solution, those of the master problem are left.
+  *
   * The dual solution is actually made by different "pieces":
   *
   * - the dual solution of the relaxed constraints in the father Block;
@@ -1704,8 +1717,9 @@ public:
   *   constraints in the father Block and that of all the sub-Block is
   *   written; the calls to get_dual_solution() of the Solver of the
   *   sub-Block happen with nullptr Configuration (meaning, all of it),
-  *   while that of the easy sub-Block is the one written by the inner
-  *   Solver, which requires int_InnerS_WVarSCfg [see above].
+  *   while that of the easy sub-Block not in vstr_LDSl_LagrSol is the one
+  *   written by the inner Solver, which requires int_InnerS_WVarSCfg [see
+  *   above].
   *
   * - If \p solc is not nullptr, then it can be:
   *
@@ -3032,12 +3046,20 @@ FRowConstraint * constraint_with_index( Index i ) {
  void solve_component( Index b , double left );
 
  /// writes an optimal solution of the b-th component at the multipliers
- /** The one get_var_solution() writes for vstr_LDSl_LagrSol; the multipliers
-  * must be those of the bound already. \p mcfg is what map_back_solution()
-  * is given if the sub-Block is a copy. An "easy" component is owned for the
-  * time of the call, during which it is not a son of the master problem. */
+ /** The one get_var_solution() writes for vstr_LDSl_LagrSol or, if \p dual,
+  * the dual one, which get_dual_solution() needs for the "easy" components;
+  * the multipliers must be those of the bound already. \p cfg is what the
+  * Solver is given for the duals, and map_back_solution() if the sub-Block
+  * is a copy. An "easy" component is owned for the time of the call, during
+  * which it is not a son of the master problem. */
 
- void write_Lagrangian_solution( Index b , Configuration * mcfg );
+ void write_Lagrangian_solution( Index b , Configuration * cfg , bool dual );
+
+ /// writes the duals that \p slv has found for the b-th component
+ void write_component_duals( Index b , CDASolver * slv , Configuration * cfg );
+
+ /// whether the classname() of the b-th component is in vstr_LDSl_LagrSol
+ bool in_LagrSol( Index b ) const;
 
  /// whether the b-th component is easy in the inner Solver
  /** True if the inner Block of the LagBFunction of the b-th component has
