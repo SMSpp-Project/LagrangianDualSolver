@@ -213,6 +213,19 @@ if (TARGET SMS++::BundleSolver)
     set_tests_properties(copy_weights_test PROPERTIES SKIP_RETURN_CODE 77)
 endif ()
 
+# ----- concurrent_compute_test -------------------------------------------- #
+# two LagrangianDualSolver on the same Block, computing in two threads, do
+# not hold the components at the same time: the second waits for the first,
+# or throws if its caller owns the Block; their inner Solver is defined by
+# the tester, and it reads BSPar-race.txt and the file it names from the
+# working directory
+add_executable(concurrent_compute_test test_concurrent_compute.cpp)
+target_link_libraries(concurrent_compute_test PRIVATE
+                      SMS++::LagrangianDualSolver)
+add_test(NAME concurrent_compute_test
+         COMMAND concurrent_compute_test
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ----- the label of this module's tests ------------------------------------ #
 
 # The label lets the module CI select exactly the tests exercising this module

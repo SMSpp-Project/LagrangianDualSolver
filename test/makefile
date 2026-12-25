@@ -14,7 +14,8 @@
 NAME = LagrangianDualSolver_unit_test partial_solution_test \
 	delta_cutoff_test proximal_inplace_test exception_safety_test \
 	shared_components_test stop_cut_test primal_stages_test easy_duals_test \
-	reweight_test component_lock_test copy_weights_test
+	reweight_test component_lock_test copy_weights_test \
+	concurrent_compute_test
 
 # basic directory
 DIR = .
@@ -124,6 +125,9 @@ $(DIR)/component_lock_test: $(MOBJ) $(DIR)/test_component_lock.o
 $(DIR)/copy_weights_test: $(MOBJ) $(DIR)/test_copy_weights.o
 	$(CC) -o $@ $(DIR)/test_copy_weights.o $(MOBJ) $(MLIB) $(SW)
 
+$(DIR)/concurrent_compute_test: $(MOBJ) $(DIR)/test_concurrent_compute.o
+	$(CC) -o $@ $(DIR)/test_concurrent_compute.o $(MOBJ) $(MLIB) $(SW)
+
 # dependencies: every .o from its .cpp + every recursively included .h- - - -
 
 # include directives
@@ -168,6 +172,9 @@ $(DIR)/test_component_lock.o: $(DIR)/test_component_lock.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 $(DIR)/test_copy_weights.o: $(DIR)/test_copy_weights.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_concurrent_compute.o: $(DIR)/test_concurrent_compute.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 # distclean target- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

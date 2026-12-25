@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `concurrent_compute_test` (CMake and makefile), with `BSPar-race.txt` and
+  `LDCfg-gate.txt`, in which two `LagrangianDualSolver` on the same `Block`
+  compute in two threads, their inner `Solver` checking that the
+  components are held by the one that computes
+
 - `reweight_test` (CMake and makefile), which solves the Lagrangian Dual of
   a small linear program, changes the weights of a component, or of its
   sub-`Block`, with `set_weight()` and solves it again, the bound having to
@@ -259,6 +264,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for [see `SMSppSOplugin` in `lib/makefile-shared` of SMS++]
 
 ### Fixed
+
+- two `LagrangianDualSolver` with `int_LDSlv_iBCopy` 0 that share some
+  components no longer hold them at the same time: `compute()` unlocks the
+  `Block` while the inner `Solver` runs, and another one computing in
+  another thread moved the components under its own `LagBFunction`, so
+  that the first one recorded the wrong father when it gave them back.
+  Each one now claims the components before it holds them, and the second
+  waits until the first gives them back, or throws `std::runtime_error` if
+  waiting could deadlock (its caller owns the `Block`, or the first one is
+  in the same thread)
 
 - `LagrangianDualSolver::set_log()`, and that of `PrimalProximalHeur`,
   give the log also to the Solver of the sub-Blocks, through

@@ -42,11 +42,17 @@
 
 #include <algorithm>
 
+#include <condition_variable>
+
 #include <memory>
+
+#include <mutex>
 
 #include <set>
 
 #include <string>
+
+#include <thread>
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- MACROS ----------------------------------*/
@@ -197,6 +203,25 @@ class ComponentsLock {
  void * f_id;
  std::vector< Block * > f_locked;
  };
+
+// the LagrangianDualSolver that has claimed each component, and the thread
+// in which it did, shared by all of them; whoever waits for a component to
+// be let go sleeps on cv [see LagrangianDualSolver::claim_components()]
+struct Claims {
+ struct Claim {
+  const void * holder;
+  std::thread::id thread;
+  };
+ std::mutex mutex;
+ std::condition_variable cv;
+ std::unordered_map< const Block * , Claim > held;
+ };
+
+Claims & claims( void )
+{
+ static Claims c;
+ return( c );
+ }
 
 }  // end( anonymous namespace )
 
@@ -1294,6 +1319,11 @@ int LagrangianDualSolver::compute( bool changedvars )
  // so that what their destructors do (locking the components again and
  // releasing them) is under it as well [see ComponentUnlock]
  std::unique_lock< Solver > guard( *this );
+
+ // the components are claimed before f_Block is locked, so that waiting
+ // for another LagrangianDualSolver to give them back leaves f_Block, and
+ // the components, to its inner Solver [see ComponentClaim]
+ ComponentClaim claim( *this );
 
  bool owned = f_Block->is_owned_by( f_id );
  if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) ) {
@@ -2502,6 +2532,10 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
  if( ! LagrDual )  // nothing to be cleaned up
   return;          // all done
 
+ // the components are taken apart once no other LagrangianDualSolver holds
+ // them, and none can until they are with their fathers [see ComponentClaim]
+ ComponentClaim claim( *this );
+
  // suspended inner Solver are registered again, so that the BlockSolverConfig
  // that registered them deletes them [see clear_inner_BlockSolverConfig()]
  if( f_suspended )
@@ -2522,6 +2556,7 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
   v_suspended.clear();
   f_comp_index.clear();
   f_held = 0;
+  unclaim_components();  // that of hold_components(), the above staying
   }
 
  // first detach the inner Solver
@@ -2702,6 +2737,14 @@ void LagrangianDualSolver::hold_components( void )
   return;
   }
 
+ // no other LagrangianDualSolver holds them meanwhile [see ComponentClaim]:
+ // once they are held, the claim is let go by release_components()
+ claim_components();
+ struct Unclaim {
+  LagrangianDualSolver * lds;
+  ~Unclaim() { if( lds ) lds->unclaim_components(); }
+  } unclaim{ this };
+
  // the father of a component is read by whoever issues a Modification in it
  // [see Block::add_Modification()], and f_held by add_Modification(); that
  // entity has to own the component, or one of its ancestors, to change it:
@@ -2714,6 +2757,7 @@ void LagrangianDualSolver::hold_components( void )
 	      v_held[ i ] && v_held[ i ]->anyone_there() );
  weigh_components( true );
  f_held = 1;
+ unclaim.lds = nullptr;
 
  // the Modification kept aside while the components were given back
  std::vector< Lst_sp_Mod > missed( f_nsb );
@@ -2771,7 +2815,80 @@ void LagrangianDualSolver::release_components( void )
   set_father( v_component[ i ] , v_father[ i ] , true );
   }
  f_held = 0;
+ unclaim_components();
  }  // end( LagrangianDualSolver::release_components )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::claim_components( void )
+{
+ if( iBCopy )  // the copies are this Solver's own
+  return;
+
+ auto & c = claims();
+ std::unique_lock< std::mutex > lck( c.mutex );
+
+ // the claim of another LagrangianDualSolver on one of the components
+ const auto other = [ & ]( void ) -> const Claims::Claim * {
+  for( auto b : v_component ) {
+   const auto it = c.held.find( b );
+   if( ( it != c.held.end() ) && ( it->second.holder != this ) )
+    return( & it->second );
+   }
+  return( nullptr );
+  };
+
+ if( f_claimed == 0 )
+  while( const auto o = other() ) {
+   // waiting requires the other one to go on meanwhile: it must be in
+   // another thread, and this thread must own no part of f_Block, which its
+   // LagBFunction lock; Block::lock() refuses at once if another entity of
+   // this thread owns f_Block or one of its sub-Block, and else it waits
+   // for the owners in other threads, which therefore can go on
+   bool wait = ( o->thread != std::this_thread::get_id() ) &&
+               ( ! f_Block->is_owned_by( f_id ) );
+   if( wait ) {
+    lck.unlock();
+    wait = f_Block->lock( f_id );
+    if( wait )
+     f_Block->unlock( f_id );
+    lck.lock();
+    }
+   if( ! wait )
+    throw( std::runtime_error( "LagrangianDualSolver: the components are "
+			       "held by another LagrangianDualSolver" ) );
+   c.cv.wait( lck , [ & ]( void ) { return( ! other() ); } );
+   }
+
+ if( f_claimed == 0 )
+  try {
+   for( auto b : v_component )
+    c.held[ b ] = { this , std::this_thread::get_id() };
+   }
+  catch( ... ) {  // a std::bad_alloc claims nothing
+   std::erase_if( c.held , [ this ]( const auto & h ) {
+    return( h.second.holder == this ); } );
+   throw;
+   }
+ ++f_claimed;
+
+ }  // end( LagrangianDualSolver::claim_components )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::unclaim_components( void ) noexcept
+{
+ auto & c = claims();
+ {
+  std::lock_guard< std::mutex > lck( c.mutex );
+  if( ( f_claimed == 0 ) || ( --f_claimed > 0 ) )
+   return;
+  std::erase_if( c.held , [ this ]( const auto & h ) {
+   return( h.second.holder == this ); } );
+  }
+ c.cv.notify_all();
+
+ }  // end( LagrangianDualSolver::unclaim_components )
 
 /*--------------------------------------------------------------------------*/
 

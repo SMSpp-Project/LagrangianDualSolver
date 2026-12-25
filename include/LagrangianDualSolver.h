@@ -119,7 +119,11 @@ namespace SMSpp_di_unipi_it
  * its original father, so that (B) is whole for any other Solver attached
  * to it, another LagrangianDualSolver included; the Modification that (B_i)
  * issues meanwhile reach (B) and its Solver as usual, and are kept aside to
- * be handed to the LagBFunction when the components are held again. While
+ * be handed to the LagBFunction when the components are held again. Two
+ * LagrangianDualSolver that share some (B_i) never hold them at the same
+ * time, also when they compute in different threads: the one that has to
+ * hold them while the other does waits until they are given back, or throws
+ * if waiting could deadlock [see ComponentClaim]. While
  * they are held, consistency is kept by setting (B) as the father Block of
  * the LagBFunction, exploiting the support that LagBFunction provides for
  * this (somewhat tricky) use case: any Modification coming from (B_i)
@@ -2977,10 +2981,17 @@ FRowConstraint * constraint_with_index( Index i ) {
  /// how many nested holds of the components are open
  std::atomic< int > f_held;
 
+ /// how many nested claims of the components are open [see ComponentClaim]
+ /** Changed only under the mutex of the claims, which are shared by all the
+  * LagrangianDualSolver. */
+
+ int f_claimed = 0;
+
  /// takes the components from their fathers back to whoever holds them
- /** The first of nested calls sets v_component[ i ] as the son of
-  * v_held[ i ] and hands to the latter the Modification the component
-  * issued while it was given back [see add_Modification()]. The fathers
+ /** The first of nested calls claims the components [see
+  * claim_components()], sets v_component[ i ] as the son of v_held[ i ] and
+  * hands to the latter the Modification the component issued while it was
+  * given back [see add_Modification()]. The fathers
   * and f_held change with the components owned, by the caller or else by
   * this Solver for the time of the change (f_Block, or each component when
   * another entity in this thread owns f_Block or one of its sub-Block),
@@ -2995,9 +3006,28 @@ FRowConstraint * constraint_with_index( Index i ) {
  /// gives the components back to their fathers
  /** The last of nested calls records in v_held[ i ] the father of
   * v_component[ i ] and makes it the son of v_father[ i ] again, with the
-  * components owned as in hold_components(). */
+  * components owned as in hold_components(), and then lets the claim of
+  * hold_components() go. */
 
  void release_components( void );
+
+ /// claims the components against any other LagrangianDualSolver
+ /** Unless the sub-Block are copied, records this Solver as the one that
+  * holds each component, until as many unclaim_components() as the calls;
+  * the first of nested calls waits, if another LagrangianDualSolver has
+  * claimed some of the components, until it gives them back. Waiting
+  * requires that the other one can go on meanwhile, i.e., that it is in
+  * another thread and this thread owns no part of f_Block, which the
+  * LagBFunction of the other one lock: otherwise std::runtime_error is
+  * thrown, nothing having been claimed [see ComponentClaim]. */
+
+ void claim_components( void );
+
+ /// gives back a claim of claim_components()
+ /** The last of nested calls lets the components go, and wakes up whoever
+  * waits for them. */
+
+ void unclaim_components( void ) noexcept;
 
  /// gives the components the weight they have where they are
  /** With \p held each component whose v_component_w[ i ] is not 1 gets as
@@ -3190,6 +3220,32 @@ FRowConstraint * constraint_with_index( Index i ) {
   LagrangianDualSolver & f_lds;
   std::vector< Block * > f_unlocked;
   int f_exceptions = std::uncaught_exceptions();  ///< those leaving already
+  };
+
+ /// claims the components for the lifetime of the object
+ /** Unless the sub-Block are copied, the components are moved under the
+  * LagBFunction of the LagrangianDualSolver that holds them, which records
+  * their father when it gives them back [see v_held]; another
+  * LagrangianDualSolver sharing them must not hold them meanwhile, since it
+  * would move them under its own LagBFunction, and the first one would
+  * then record the wrong father. Holding them is not enough to keep it out,
+  * since compute() unlocks f_Block, and the components, while the inner
+  * Solver runs: hence each LagrangianDualSolver claims the components
+  * before it holds them, and lets them go after it has given them back
+  * [see claim_components()]. compute() claims them before it locks f_Block,
+  * so that it can wait for them; the first hold [see hold_components()]
+  * does it as well, for the other callers. */
+
+ class ComponentClaim {
+  public:
+  explicit ComponentClaim( LagrangianDualSolver & lds ) : f_lds( lds ) {
+   f_lds.claim_components();
+   }
+  ~ComponentClaim() { f_lds.unclaim_components(); }
+  ComponentClaim( const ComponentClaim & ) = delete;
+  ComponentClaim & operator=( const ComponentClaim & ) = delete;
+  private:
+  LagrangianDualSolver & f_lds;
   };
 
  /// holds the components for the lifetime of the object
