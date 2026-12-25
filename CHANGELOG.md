@@ -12,8 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `vstr_LDSl_LagrSol` of `LagrangianDualSolver`: in the sub-`Block` whose
   `classname()` it lists, `get_var_solution()` writes an optimal solution of
   their Lagrangian subproblem at the multipliers of the bound, rather than
-  that of the convexified problem; empty by default;
-  `lagrangian_solution_test` checks it
+  that of the convexified problem, which need not satisfy the relaxed
+  constraints; empty by default; `lagrangian_solution_test` checks it, with
+  one `LagrangianDualSolver` of `BSPar-lagr.txt` per case
 
 - with `vstr_LDSl_LagrSol`, `get_dual_solution()` writes the duals of the
   easy components of those classes at the multipliers of the bound, rather
@@ -29,6 +30,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   program whose components are all easy in the `BundleSolver` and checks
   that `get_dual_solution()` throws without `int_InnerS_WVarSCfg` and that
   with it the duals of the components give a valid cut
+
+- `str_LagBF_CCfg`, the file of a `ComputeConfig` (or of a "meta" one, by
+  the `classname()` of the inner `Block`, as `str_LagBF_BSCfg`) that
+  `set_Block()` applies to every `LagBFunction` after its
+  `BlockSolverConfig`, e.g., `intPoolSides` 1; only the parameters that the
+  `LagBFunction` keeps for itself may be in it, and `set_par()` reads and
+  checks the file, throwing `std::invalid_argument` and keeping the previous
+  one if it cannot be read, is not a differential `ComputeConfig`, has an
+  "extra" `Configuration`, sets another parameter or names a `strChkCfg`
+  that cannot be read
+
+- `intPoolLog`, which at the end of each `compute()` writes in the log one
+  line with the entries of the global pools of the `LagBFunction` that
+  followed a change of the sides and those deleted since the previous line
+
+- `test_lagbf_ccfg()` and `test_parameter_indices()` in
+  `LagrangianDualSolver_unit_test`, with `BSPar-ccfg.txt`,
+  `LDCfg-<case>.txt` and `LBFCfg-<case>.txt`
 
 - `stop_cut_test`, which stops the Lagrangian Dual of a small linear
   program at its iteration limit and checks that the cut made of the bound
@@ -122,6 +141,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the protected type `LagrangianDualSolver::ModLock` is gone: the active
+  locks on the queue of the `Modification`, also those of
+  `PrimalProximalHeur`, are taken by the `FlagLock` of SMS++, which does the
+  same
+
 - the comments say that with `int_LDSlv_iBCopy` a change of a sub-`Block`
   reaches its copy only through its `map_forward_Modification()`, which
   maps the physical `Modification` and not the abstract ones, so that a
@@ -137,6 +161,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the values they had, say NaN, which `InvestmentFunction` then rejected;
   the duals of the relaxed constraints alone need no such `Configuration`
   (since SMS++ 0.9.0)
+
+- `intPoolLog` comes after `intRecursive` and `str_LagBF_CCfg` after
+  `str_LDBlck_BSCfg`, so the indices of the parameters of the inner `Solver`
+  [see `int_par_lds()` and `str_par_lds()`] and those of the derived
+  classes (`PrimalProximalHeur`, `LagrangianDualRelaxationSolver`,
+  `LagrangianDualRelaxationSolverML`) shift by one; by name nothing changes
 
 - with `intRecursive`, the weight of the `Block`s relaxed above a component
   (e.g., the probability of the scenario of a unit) is put on the component
@@ -242,6 +272,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `LagrangianDualSolver::set_log()`, and that of `PrimalProximalHeur`,
+  give the log also to the Solver of the sub-Blocks, through
+  `LagBFunction::set_inner_log()` of SMS++, which gives it also to those
+  that the BlockSolverConfig of the `LagBFunction` registers only at its
+  first `compute()`; before, only the inner Solver had it, and the Solver
+  of the sub-Blocks logged nothing even when a tool gave the log to the
+  Solver of each sub-Block (`-v3`), since they did not exist yet
+
+- the copy of a sub-`Block` that `LagrangianDualSolver` makes with
+  `int_LDSlv_iBCopy`, and the copy of the `Block` on which
+  `PrimalProximalHeur` solves the restricted problems of the primal
+  recovery with `strRecoveryBCfg`, are given by `copy_weights()` the
+  weights of the `Objective` and the constraints weights of all the
+  sub-`Block`, at any depth, and not only those of the copied `Block`
+  (which `PrimalProximalHeur` did not give either): `get_R3_Block()` does
+  not carry them, and the copy was a problem in which every sub-`Block`
+  counted once; `copy_weights_test` checks both with weights other than 1
+  below the copied `Block`
+
+- `LagrangianDualSolver::compute()` holds its mutex by a
+  `std::unique_lock< Solver >` taken before the components are held and
+  unlocked, so that they are locked again and released under it, while
+  before both happened after `unlock()`, when another thread could already
+  run `compute()` and unlock them with the same identity; a component that
+  another owner of the same thread has taken while the inner Solver ran,
+  and that cannot therefore be locked again, makes `compute()`,
+  `has_var_solution()`, `get_var_solution()` and `get_dual_solution()`
+  throw `std::runtime_error` also when they are leaving by an exception of
+  the inner Solver, which is nested into it (by `std::throw_with_nested()`)
+  rather than letting the failure go unnoticed until a later `unlock()` of
+  the `Block` threw half way with its mutex taken; `component_lock_test`
+  checks it, and `get_dual_solution()` names itself, not
+  `get_var_solution()`, when the Lagrangian Dual is not formed
+
 - `LagrangianDualSolver::set_Block()` gives the lock of the `Block` back
   also when it refuses the `Block` by an exception, which left it locked
   forever, and so do `LagrangianDualRelaxationSolver::get_Solution()` and
@@ -261,6 +325,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the threads that the process can create, the calling one included, when it
   cannot create all of those that `intMaxThread` asks for
   (`std::system_error`); before, the process ended in `std::terminate()`
+
+- `PrimalProximalHeur::solve_restricted()`, which writes the true costs
+  over the proximal term in the `Objective` of each component before the
+  restricted problem of a primal recovery (RINS, the improvement, the stages
+  of `strRecoveryBSC`), does so without the father of the `LagBFunction`, as
+  `add_penalty_terms()` and `remove_penalty_terms()` do: forwarded to the
+  `Block`, these `Modification` reached the other `LagrangianDualSolver`
+  attached to it, which from then on did not see the changes that followed
+  (say, of the capacities of a `GeneralizedAssignmentBlock`) and solved the
+  old problem
 
 - `PrimalProximalHeur::process_outstanding_Modification()` takes the queue
   of the `Modification` under `f_mod_lock` and gives it back before

@@ -60,6 +60,15 @@
  * - intLogVerb of PrimalProximalHeur, which has to read back as it was
  *   set, the two bits of the heuristic and the rest of LagrangianDualSolver;
  *
+ * - str_LagBF_CCfg, which has to give its ComputeConfig to every
+ *   LagBFunction (BSPar-ccfg.txt), and to make set_ComputeConfig() throw
+ *   std::invalid_argument, with the message of the case, for each of the
+ *   wrong files LDCfg-<case>.txt;
+ *
+ * - intPoolLog and str_LagBF_CCfg, and the parameters of the derived
+ *   classes whose indices follow them, which have to read back by index as
+ *   they are set and have an index of their own;
+ *
  * - the sub-Block copied (int_LDSlv_iBCopy 1), each of which has the
  *   UpdateSolver that forwards its Modification to its copy as long as the
  *   Solver is attached, and no Solver after it is detached, so that a
@@ -76,6 +85,7 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <list>
@@ -1089,6 +1099,138 @@ static void test_heuristic_log_verbosity( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// str_LagBF_CCfg: the two LagrangianDualSolver of BSPar-ccfg.txt give
+/// their LagBFunction intPoolSides 0 (none given) and 1 (LDCfg-sides.txt);
+/// then each of the wrong files has to make set_ComputeConfig() of a new
+/// LagrangianDualSolver throw std::invalid_argument with its own message
+
+static void test_lagbf_ccfg( void )
+{
+ auto b = root( { { -INF , 4 , 1 , 1 } } , false );
+ auto bsc = attach( b , "BSPar-ccfg.txt" );
+ const std::vector< int > expect = { 0 , 1 };
+ const auto & slvs = b->get_registered_solvers();
+ check( slvs.size() == expect.size() , "str_LagBF_CCfg: two Solver" );
+ Index k = 0;
+ for( auto s : slvs ) {
+  if( k >= expect.size() )
+   break;
+  auto lds = static_cast< LagrangianDualSolver * >( s );
+  auto dual = lds->get_inner_Solver()->get_Block();
+  for( auto sb : dual->get_nested_Blocks() ) {
+   auto lbf = static_cast< LagBFunction * >( static_cast< FRealObjective * >(
+					   sb->get_objective() )->get_function() );
+   const auto v = lbf->get_int_par( LagBFunction::intPoolSides );
+   check( v == expect[ k ] , "str_LagBF_CCfg: intPoolSides of Solver " +
+	  std::to_string( k ) + " is " + std::to_string( v ) + ", not " +
+	  std::to_string( expect[ k ] ) );
+   }
+  ++k;
+  }
+ detach( b , bsc );
+
+ const std::string pre = "LagrangianDualSolver::set_par: str_LagBF_CCfg ";
+ const std::vector< std::pair< std::string , std::string > > cases = {
+  { "none" , "LBFCfg-none.txt cannot read" } ,
+  { "type" , "LBFCfg-type.txt is not a ComputeConfig" } ,
+  { "full" , "LBFCfg-full.txt is not differential" } ,
+  { "extra" , "LBFCfg-extra.txt has an extra Configuration" } ,
+  { "inner" , "LBFCfg-inner.txt intMaxIter is not a parameter that "
+              "str_LagBF_CCfg may set" } ,
+  { "push" , "LBFCfg-push.txt intPushCostToOwner is not a parameter that "
+             "str_LagBF_CCfg may set" } ,
+  { "relacc" , "LBFCfg-relacc.txt dblRelAcc is not a parameter that "
+               "str_LagBF_CCfg may set" } ,
+  { "chk" , "LBFCfg-chk.txt strChkCfg LBFChkCfg-none.txt cannot be read" } };
+
+ for( const auto & [ name , msg ] : cases ) {
+  const std::string file = "LDCfg-" + name + ".txt";
+  std::unique_ptr< Configuration > c( Configuration::deserialize( file ) );
+  auto cc = dynamic_cast< ComputeConfig * >( c.get() );
+  check( cc , file + " is a ComputeConfig" );
+  if( ! cc )
+   continue;
+  std::unique_ptr< Solver > s( Solver::new_Solver( "LagrangianDualSolver" ) );
+  std::string what = "nothing";
+  try {
+   s->set_ComputeConfig( cc );
+   }
+  catch( const std::invalid_argument & e ) {
+   what = e.what();
+   }
+  catch( const std::exception & e ) {
+   what = std::string( "not std::invalid_argument: " ) + e.what();
+   }
+  check( what == pre + msg , file + ": thrown " + what + ", not " + pre +
+	 msg );
+  // the previous (empty) file is kept
+  const auto idx = s->str_par_str2idx( "str_LagBF_CCfg" );
+  check( s->get_str_par( idx ).empty() , file + ": str_LagBF_CCfg " +
+	 s->get_str_par( idx ) + " kept" );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the parameters that come after those of CDASolver: intPoolLog and
+/// str_LagBF_CCfg of LagrangianDualSolver, and those of the derived
+/// classes, whose indices follow them, read back by index as they are set
+/// and have their own index by name
+
+static void test_parameter_indices( void )
+{
+ for( const std::string cls : { "LagrangianDualSolver" ,
+				"PrimalProximalHeur" ,
+				"LagrangianDualRelaxationSolver" } ) {
+  std::unique_ptr< Solver > s( Solver::new_Solver( cls ) );
+  std::vector< std::string > ints = { "intPoolLog" };
+  std::vector< std::string > strs = { "str_LagBF_CCfg" };
+  if( cls != "LagrangianDualSolver" ) {
+   ints.push_back( "intUseWarmStartPSol" );
+   strs.push_back( "strWarmStartBSC" );
+   }
+  if( cls == "LagrangianDualRelaxationSolver" ) {
+   ints.push_back( "intApplyStrategy" );
+   strs.push_back( "strStrongLog" );
+   }
+
+  std::vector< Solver::idx_type > seen;
+  for( const auto & n : ints ) {
+   const auto idx = s->int_par_str2idx( n );
+   check( idx < Inf< Solver::idx_type >() , cls + ": " + n + " has an index" );
+   if( idx == Inf< Solver::idx_type >() )
+    continue;
+   check( s->int_par_idx2str( idx ) == n , cls + ": " + n + " by index is " +
+	  s->int_par_idx2str( idx ) );
+   s->set_par( idx , 1 );
+   check( s->get_int_par( idx ) == 1 , cls + ": " + n + " set to 1 reads " +
+	  std::to_string( s->get_int_par( idx ) ) );
+   check( std::find( seen.begin() , seen.end() , idx ) == seen.end() ,
+	  cls + ": " + n + " has the index of another one" );
+   seen.push_back( idx );
+   }
+
+  seen.clear();
+  for( const auto & n : strs ) {
+   const auto idx = s->str_par_str2idx( n );
+   check( idx < Inf< Solver::idx_type >() , cls + ": " + n + " has an index" );
+   if( idx == Inf< Solver::idx_type >() )
+    continue;
+   check( s->str_par_idx2str( idx ) == n , cls + ": " + n + " by index is " +
+	  s->str_par_idx2str( idx ) );
+   // str_LagBF_CCfg reads its file, so it is given one that is right
+   const std::string v = n == "str_LagBF_CCfg" ? "LBFCfg-sides.txt" :
+                                                 "probe.txt";
+   s->set_par( idx , std::string( v ) );
+   check( s->get_str_par( idx ) == v , cls + ": " + n + " set to " + v +
+	  " reads " + s->get_str_par( idx ) );
+   check( std::find( seen.begin() , seen.end() , idx ) == seen.end() ,
+	  cls + ": " + n + " has the index of another one" );
+   seen.push_back( idx );
+   }
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
 /*---------------------------------- MAIN ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -1111,6 +1253,8 @@ int main( void )
   test_push_cost();
   test_copy_detach();
   test_heuristic_log_verbosity();
+  test_lagbf_ccfg();
+  test_parameter_indices();
   }
  catch( const std::exception & e ) {
   std::cout << "FAILED: exception " << e.what() << std::endl;
