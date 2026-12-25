@@ -125,11 +125,20 @@ class RestartParameter
 
 // the Solver whose compute(), apply() or branch() runs on this thread, one
 // entry per call, as they nest: the Modification issued on this thread
-// while there is one of a Solver are its own [see add_Modification()]. This
-// assumes that the thread runs nothing but that call meanwhile: a task of
-// another Solver run by it (say, by a pool that lends the waiting thread)
-// would be taken for the Solver's own, while one of the Solver's own run by
-// another thread is counted, which only makes the fencing less frequent
+// while there is one of a Solver are its own [see add_Modification()]. The
+// entries are Solver, so that the call of one never makes those of another
+// its own, each looking for itself; what the thread does within the call
+// is the work of the Solver, the Solver it calls in turn included (say, an
+// inner LagrangianDualRelaxationSolver, whose Modification are those of the
+// call as they were with a counter), since no thread runs the work of
+// another Solver while it waits: each thread that the Solver of SMS++ start
+// (the workers of BranchAndXSolver, each with a Solver and a copy of the
+// Block of its own, the components of PrimalProximalHeur, the parallel
+// loops of the decompositions) runs only the task it was started for, and
+// nothing is stolen. A pool that lent a waiting thread to the task of
+// another Solver would make the Modification of that task the Solver's own;
+// those of the Solver's own work run by another thread are counted, which
+// only makes the fencing less frequent
 thread_local std::vector< const LagrangianDualRelaxationSolver * > t_own;
 
 class OwnWindow
