@@ -77,6 +77,8 @@
 
 #include <mutex>
 
+#include <system_error>
+
 #include <thread>
 
 #include <unordered_map>
@@ -739,19 +741,31 @@ int PrimalProximalHeur::compute( bool changedvars )
  valid_bound = f_max ? Inf< double >() : - Inf< double >();
  other_bound = - valid_bound;
 
- std::vector< double > sol( NumStatVar );
-
  // process pending Modification before solving - - - - - - - - - - - - - - -
 
+ // the Block and the Solver mutex are given back if anything throws
  const bool owned = f_Block->is_owned_by( f_id );
- if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) )
+ if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) ) {
+  unlock();
   throw( std::runtime_error(
    "PrimalProximalHeur::compute: unable to lock the Block" ) );
+  }
 
- process_outstanding_Modification();
+ try {
+  process_outstanding_Modification();
+  }
+ catch( ... ) {
+  if( ! owned )
+   f_Block->unlock( f_id );
+  unlock();
+  throw;
+  }
 
  if( ! owned )
   f_Block->unlock( f_id );
+
+ // sized after the Modification, which may change the binary Variable
+ std::vector< double > sol( NumStatVar );
 
  // A new solve starts without a primal incumbent unless add_solution()
  // explicitly seeded it. Clear the old pool together with its bounds:
@@ -1408,58 +1422,85 @@ void PrimalProximalHeur::process_outstanding_Modification( void )
  bool reload            = false;
  bool check_feasibility = false;
 
- while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-  ;  // try to acquire the lock, spin on failure
+ // the queue is taken whole under the lock, which is then given back: what
+ // is done below may throw, and initialize() with intPenConstrBins adds
+ // Variable to the Objective of the sub-Block, whose Modification come
+ // back to add_Modification() of this Solver, where they wait for the next
+ // call; if anything throws, those taken go back in front of them
 
- for( auto & mod : v_mod ) {
-  for( const auto & sbi : f_Block->get_nested_Blocks() ) {
-   if( mod->get_Block() != sbi )
-    continue;
-   if( dynamic_cast< C05FunctionModLin * >( mod.get() ) ) {
-    // inner-objective coefficient change: dictionaries are stale
-    reload = true;
-    }
-   else {
-    // inner-constraint change: stored Solutions may be infeasible
-    check_feasibility = true;
-    reload            = true;
+ Lst_sp_Mod mods;
+ {
+  FlagLock lck( f_mod_lock );
+  mods.splice( mods.end() , v_mod );
+  }
+
+ try {
+  for( auto & mod : mods ) {
+   for( const auto & sbi : f_Block->get_nested_Blocks() ) {
+    if( mod->get_Block() != sbi )
+     continue;
+    if( dynamic_cast< C05FunctionModLin * >( mod.get() ) ) {
+     // inner-objective coefficient change: dictionaries are stale
+     reload = true;
+     }
+    else {
+     // inner-constraint change: stored Solutions may be infeasible
+     check_feasibility = true;
+     reload            = true;
+     }
     }
    }
-  }
 
- LOG_VERB( 2 )
-  *f_log << "PrimalProximalHeur::process_outstanding_Modification: "
-         << "reload = " << reload
-         << ", check_feasibility = " << check_feasibility << std::endl;
+  LOG_VERB( 2 )
+   *f_log << "PrimalProximalHeur::process_outstanding_Modification: "
+	  << "reload = " << reload
+	  << ", check_feasibility = " << check_feasibility << std::endl;
 
- if( reload && ( ! changed_penalties ) ) {
-  guts_of_destructor();
-  initialize();
-  }
-
- if( check_feasibility ) {
-  // rebuild v_best_sol keeping only the Solutions that are still feasible
-  std::vector< sol_value > v_best_sol_new;
-  v_best_sol_new.reserve( v_best_sol.size() );
-
-  for( auto & sol : v_best_sol ) {
-   sol.first->write( f_Block );
-   if( is_recovered_feasible( sol.second , false ) )
-    v_best_sol_new.push_back( sol );
-   else
-    delete sol.first;
+  if( reload && ( ! changed_penalties ) ) {
+   guts_of_destructor();
+   initialize();
    }
 
-  v_best_sol = std::move( v_best_sol_new );
-  std::make_heap( v_best_sol.begin() , v_best_sol.end() ,
-                  [ this ]( const sol_value & a , const sol_value & b ) {
-                   return( worse_sol( a , b ) );
-                   } );
+  if( check_feasibility ) {
+   // rebuild v_best_sol keeping only the Solutions that are still feasible;
+   // if write() or is_recovered_feasible() throws, the Solutions not yet
+   // examined are kept as they are, so that no deleted one is left there
+   std::vector< sol_value > v_best_sol_new;
+   v_best_sol_new.reserve( v_best_sol.size() );
+
+   const auto set_best_sol = [ & ]( void ) {
+    v_best_sol = std::move( v_best_sol_new );
+    std::make_heap( v_best_sol.begin() , v_best_sol.end() ,
+		    [ this ]( const sol_value & a , const sol_value & b ) {
+		     return( worse_sol( a , b ) );
+		     } );
+    };
+
+   auto it = v_best_sol.begin();
+   try {
+    for( ; it != v_best_sol.end() ; ++it ) {
+     it->first->write( f_Block );
+     if( is_recovered_feasible( it->second , false ) )
+      v_best_sol_new.push_back( *it );
+     else
+      delete it->first;
+     }
+    }
+   catch( ... ) {
+    // within the capacity reserved above, hence it does not allocate
+    v_best_sol_new.insert( v_best_sol_new.end() , it , v_best_sol.end() );
+    set_best_sol();
+    throw;
+    }
+
+   set_best_sol();
+   }
   }
-
- v_mod.clear();
-
- f_mod_lock.clear( std::memory_order_release );  // release the lock
+ catch( ... ) {
+  FlagLock lck( f_mod_lock );
+  v_mod.splice( v_mod.begin() , mods );
+  throw;
+  }
 
  }  // end( PrimalProximalHeur::process_outstanding_Modification )
 
@@ -1801,6 +1842,38 @@ bool PrimalProximalHeur::recover_primal( double & cost )
  }  // end( PrimalProximalHeur::recover_primal )
 
 /*--------------------------------------------------------------------------*/
+// takes the father away from the LagBFunction holding the sub-Block for its
+// lifetime: the proximal term is written over the Lagrangian costs, which
+// the Solver of f_Block have not seen [see LagBFunction::add_Modification()],
+// and is gone before compute() returns, so its Modification are for the
+// LagBFunction only. Forwarded to f_Block, they would add to the costs of
+// its Solver the difference from costs these never had
+
+namespace {
+
+class ProximalUnseen {
+ public:
+  ProximalUnseen( const std::vector< LagBFunction * > & lbfs ,
+		  Block * father , bool on )
+   : f_lbfs( on ? lbfs : std::vector< LagBFunction * >() ) ,
+     f_father( father ) {
+   for( auto lbf : f_lbfs )
+    lbf->set_f_Block( nullptr );
+   }
+  ~ProximalUnseen() {
+   for( auto lbf : f_lbfs )
+    lbf->set_f_Block( f_father );
+   }
+  ProximalUnseen( const ProximalUnseen & ) = delete;
+  ProximalUnseen & operator=( const ProximalUnseen & ) = delete;
+ private:
+  std::vector< LagBFunction * > f_lbfs;
+  Block * f_father;
+ };
+
+}  // end( anonymous namespace )
+
+/*--------------------------------------------------------------------------*/
 
 bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
 					   const char * stage , double & cost ,
@@ -1818,43 +1891,48 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
    delete recovery;
   };
 
- Index index = 0;
+ // the true costs, written over the proximal term, are for the LagBFunction
+ // only, as the term itself [see ProximalUnseen]
+ {
+  ProximalUnseen unseen( v_LBF , f_Block , ! iBCopy );
+  Index index = 0;
 
- for( const auto & sbi : f_Block->get_nested_Blocks() ) {
-  const auto chnl = sbi->open_channel();
-  const auto mp = Observer::make_par( eModBlck , chnl );
-  auto fobj = static_cast< Function * >(
-                  static_cast< p_FRO >( sbi->get_objective()
-                                        )->get_function() );
+  for( const auto & sbi : f_Block->get_nested_Blocks() ) {
+   const auto chnl = sbi->open_channel();
+   const auto mp = Observer::make_par( eModBlck , chnl );
+   auto fobj = static_cast< Function * >(
+                   static_cast< p_FRO >( sbi->get_objective()
+                                         )->get_function() );
 
-  if( ! is_linear[ index ] ) {
-   auto qf = static_cast< p_DQF >( fobj );
-   for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar ) {
-    const auto idx_in_obj = fobj->is_active(
-                              idx_to_var_sbi1[ index ][ ivar ].second );
-    const auto c1 = idx_to_var_sbi1[ index ][ ivar ].first;
-    const auto c2 = idx_to_var_sbi2[ index ][ ivar ].first;
-    if( qf->get_num_active_var() > idx_in_obj )
+   if( ! is_linear[ index ] ) {
+    auto qf = static_cast< p_DQF >( fobj );
+    for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar ) {
+     const auto idx_in_obj = fobj->is_active(
+                               idx_to_var_sbi1[ index ][ ivar ].second );
+     const auto c1 = idx_to_var_sbi1[ index ][ ivar ].first;
+     const auto c2 = idx_to_var_sbi2[ index ][ ivar ].first;
+     if( qf->get_num_active_var() > idx_in_obj )
      #ifdef BIN_VARS
-      qf->modify_linear_coefficient( idx_in_obj , c1 , mp );
+       qf->modify_linear_coefficient( idx_in_obj , c1 , mp );
      #else
-      qf->modify_term( idx_in_obj , c1 , c2 , mp );
+       qf->modify_term( idx_in_obj , c1 , c2 , mp );
      #endif
+     }
     }
-   }
-  else {
-   auto lf = static_cast< p_LF >( fobj );
-   for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar ) {
-    const auto idx_in_obj = fobj->is_active(
-                              idx_to_var_sbi1[ index ][ ivar ].second );
-    const auto c1 = idx_to_var_sbi1[ index ][ ivar ].first;
-    if( lf->get_num_active_var() > idx_in_obj )
-     lf->modify_coefficient( idx_in_obj , c1 , mp );
+   else {
+    auto lf = static_cast< p_LF >( fobj );
+    for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar ) {
+     const auto idx_in_obj = fobj->is_active(
+                               idx_to_var_sbi1[ index ][ ivar ].second );
+     const auto c1 = idx_to_var_sbi1[ index ][ ivar ].first;
+     if( lf->get_num_active_var() > idx_in_obj )
+      lf->modify_coefficient( idx_in_obj , c1 , mp );
+     }
     }
-   }
 
-  sbi->close_channel( chnl );
-  ++index;
+   sbi->close_channel( chnl );
+   ++index;
+  }
  }
 
  // with no time left to the heuristic the stage is not run, and it fails
@@ -1896,6 +1974,23 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
    }
   bc->apply( copy );
   delete bc;
+
+  // the copy is the same problem, the weights of f_Block and of its
+  // sub-Block at any depth comprised, which get_R3_Block() does not carry
+  copy->set_objective_weight( f_Block->get_objective_weight() , eNoMod );
+  copy->set_constraints_weight( f_Block->get_constraints_weight() ,
+                                eNoMod );
+  try {
+   copy_weights( f_Block , copy );
+   }
+  catch( std::exception & e ) {
+   LOG_VERB( 1 )
+    *f_log << "  recover_primal[ " << stage << " ]: " << e.what()
+	   << std::endl;
+   delete copy;
+   done_with();
+   return( false );
+   }
 
   copy->generate_abstract_variables();
   const auto from = static_col_variables( f_Block );
@@ -2334,9 +2429,15 @@ bool PrimalProximalHeur::consensus_recovery( double & cost )
     }
   };
 
+ // a thread that cannot be created (std::system_error) is left out, and
+ // those that have been, this one included, do all the components
  std::vector< std::thread > pool;
- for( Index th = 1 ; th < nt ; ++th )
-  pool.emplace_back( worker );
+ pool.reserve( nt - 1 );
+ try {
+  for( Index th = 1 ; th < nt ; ++th )
+   pool.emplace_back( worker );
+  }
+ catch( const std::system_error & ) {}
  worker();
  for( auto & th : pool )
   th.join();
@@ -2412,38 +2513,6 @@ bool PrimalProximalHeur::add_solution( void )
  return( true );
 
  }  // end( PrimalProximalHeur::add_solution )
-
-/*--------------------------------------------------------------------------*/
-// takes the father away from the LagBFunction holding the sub-Block for its
-// lifetime: the proximal term is written over the Lagrangian costs, which
-// the Solver of f_Block have not seen [see LagBFunction::add_Modification()],
-// and is gone before compute() returns, so its Modification are for the
-// LagBFunction only. Forwarded to f_Block, they would add to the costs of
-// its Solver the difference from costs these never had
-
-namespace {
-
-class ProximalUnseen {
- public:
-  ProximalUnseen( const std::vector< LagBFunction * > & lbfs ,
-		  Block * father , bool on )
-   : f_lbfs( on ? lbfs : std::vector< LagBFunction * >() ) ,
-     f_father( father ) {
-   for( auto lbf : f_lbfs )
-    lbf->set_f_Block( nullptr );
-   }
-  ~ProximalUnseen() {
-   for( auto lbf : f_lbfs )
-    lbf->set_f_Block( f_father );
-   }
-  ProximalUnseen( const ProximalUnseen & ) = delete;
-  ProximalUnseen & operator=( const ProximalUnseen & ) = delete;
- private:
-  std::vector< LagBFunction * > f_lbfs;
-  Block * f_father;
- };
-
-}  // end( anonymous namespace )
 
 /*--------------------------------------------------------------------------*/
 

@@ -46,6 +46,8 @@
 
 #include <cmath>
 
+#include <exception>
+
 #include <limits>
 
 #include <unordered_map>
@@ -138,10 +140,21 @@ namespace SMSpp_di_unipi_it
  * between (B) and its (B_i), the parameter int_LDSlv_iBCopy allows one to
  * instruct LagrangianDualSolver to build instead a copy (B'_i) of (B_i) and
  * insert (B'_i) into the LagBFunction, with an UpdateSolver forwarding all
- * Modification from (B_i) to (B'_i). However
+ * Modification from (B_i) to (B'_i); (B'_i) is given the weights of (B_i)
+ * and of its sub-Block at any depth [see copy_weights()], which
+ * get_R3_Block() does not carry. However
  *
  *     THIS REQUIRES get_R3_Block( nullptr ) AND map_back_solution() TO
  *     WORK FOR ALL (B_i)
+ *
+ * and a change of (B_i) reaches (B'_i) only if the
+ * map_forward_Modification() of (B_i) maps it. Since the copy has its own
+ * abstract representation, a :Block maps its physical Modification, by
+ * calling on (B'_i) the setter that has issued them (as UnitBlock and
+ * UCBlock do since SMS++ 0.9.0), and not its abstract ones; hence a change
+ * made to the abstract representation of (B_i) alone, e.g., a Variable
+ * fixed or a coefficient of a Constraint changed directly, is not seen by
+ * (B'_i), and the Lagrangian Dual is that of the unchanged (B_i).
  *
  * Mathematically speaking, let \f$ K \f$ be the set of the sub-Block of (B),
  * where the k-th of them is
@@ -489,6 +502,19 @@ public:
   * the instance, hence the parameter. Default 0, i.e., the children are the
   * components. */
 
+ intPoolLog ,  ///< whether the log reports what the global pools did
+ /**< If nonzero (default 0) and a log is set [see set_log()], at the end
+  * of each compute() one line of the log gives, summed over the
+  * LagBFunction, the entries of the global pools that followed a change of
+  * the sides and those that were deleted since the previous such line
+  * [see LagBFunction::intPoolSides]. The Modification that the
+  * LagBFunction receive while their Block is not held are processed when
+  * it is held again, i.e., at the beginning of the following compute(),
+  * or of a get_var_solution(), get_dual_solution() or has_var_solution()
+  * called before it; so the entries counted by a line may come from
+  * changes processed outside compute(), and the time it takes is within
+  * that of the call that holds the Block. */
+
  intLastLDSlvPar   ///< first allowed new int parameter for derived classes
                    /**< Convenience value for easily allow derived classes
 		    * to extend the set of int algorithmic parameters. */
@@ -531,6 +557,8 @@ public:
   str_LDBlck_BCfg ,   ///< filename of the BlockConfig of the LD
 
   str_LDBlck_BSCfg ,  ///< filename of the BlockSolverConfig of the LD
+
+  str_LagBF_CCfg ,  ///< filename of the ComputeConfig of the LagBFunction(s)
 
   strLastLDSlvPar  ///< first allowed new int parameter for derived classes
                    /**< Convenience value for easily allow derived classes
@@ -622,6 +650,7 @@ public:
   PushCostToOwner = get_dflt_int_par( intPushCostToOwner );
   SparseLagPairs  = get_dflt_int_par( intSparseLagPairs );
   Recursive       = get_dflt_int_par( intRecursive );
+  PoolLog         = get_dflt_int_par( intPoolLog );
   ISName          = get_dflt_str_par( str_LDSlv_ISName );
   // all the other string parameters are empty by default, which corresponds
   // to f_BCfg == f_BSCfg == f_DBCfg == f_DBSCfg == nullptr
@@ -765,7 +794,11 @@ public:
   * from below for a minimization problem and from above for a maximization
   * one, so that a value of the Lagrangian Dual at least dblUpCutOff (at most
   * dblLwCutOff) certifies the same of (B); the inner Solver that stops there
-  * returns kCutOff, which compute() returns as it is. */
+  * returns kCutOff, which compute() returns as it is. A BundleSolver as the
+  * inner Solver also takes, by name like any parameter of its own,
+  * dblCutOffGap, with which it stops at the cutoff only once its stability
+  * centre reaches it and the improvement its master predicts is small
+  * enough [see BundleSolver::dblCutOffGap]. */
 
  void set_par( idx_type par , double value ) override {
   InnerSolver->set_par( dbl_par_lds( par ) , value );
@@ -880,7 +913,31 @@ public:
   *   apply()-ed at the first compute() of the LagBFunction, a sub-Block that
   *   the inner Solver never computes (say, an "easy" component of a
   *   BundleSolver) gets no Solver, so these can be given to all the
-  *   sub-Block alike */
+  *   sub-Block alike
+  *
+  * - str_LagBF_CCfg [""]: the filename of a ComputeConfig that set_Block()
+  *   applies to every LagBFunction, right after their BlockSolverConfig;
+  *   it may also be a "meta" one, i.e., a
+  *   SimpleConfiguration< std::map< std::string , Configuration * > > from
+  *   the classname() of the inner Block (or "*" for every other one) to the
+  *   ComputeConfig, as str_LagBF_BSCfg. If empty, no ComputeConfig is
+  *   applied. Only the parameters that the LagBFunction keeps for itself
+  *   may be in it: intNoSol, intChkState, intPoolExtMem, intPoolQuadMem,
+  *   intPoolSides, dblCostTol and strChkCfg; the others are decided by
+  *   LagrangianDualSolver (intInnrSlvr, intPushCostToOwner), rewritten by
+  *   the inner Solver (intLPMaxSz, intGPMaxSz), given at each call by whom
+  *   calls (dblAbsAcc, dblUpCutOff, dblLwCutOff) or handed by the
+  *   LagBFunction to the Solver of its inner Block, which str_LagBF_BSCfg
+  *   configures already (those of ThinComputeInterface, dblRelAcc,
+  *   dblRAccLin and dblAAccLin). The file is read and checked here, not in
+  *   set_Block(), so that a wrong one never leaves LagrangianDualSolver
+  *   configured in part: this throws std::invalid_argument, keeping the
+  *   previous file, if the file cannot be read or is not a ComputeConfig
+  *   (for a "meta" one, if any of its entries is not), if one is not
+  *   differential (f_diff == 1), which would bring every other parameter
+  *   back to its default, if one has an "extra" Configuration, if one has
+  *   a parameter out of the list above, or if its strChkCfg names a file
+  *   that cannot be read [see LagBFunction::set_chk_cfg()]. */
 
  void set_par( idx_type par , std::string && value ) override;
 
@@ -1533,7 +1590,13 @@ public:
   // solution is made of, which the inner Solver then says
   ComponentHold hold( *this );
   ComponentUnlock unlocked( *this );
-  return( InnerSolver->has_dual_solution() );
+  try {
+   return( InnerSolver->has_dual_solution() );
+   }
+  catch( ... ) {
+   unlocked.relock();  // a component it cannot lock nests the exception
+   throw;
+   }
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -1611,7 +1674,15 @@ public:
   * otherwise.
   *
   * If solc == nullptr, or any other Configuration, the variable solution is
-  * constructed for all the sub-Block. */
+  * constructed for all the sub-Block.
+  *
+  * Unless the sub-Block are copied, the components are taken by their
+  * LagBFunction for the time of the call [see hold_components()], and the
+  * Block is owned, if the caller does not own it, while their fathers are
+  * changed: the call waits if another thread owns the Block. The same holds
+  * for get_dual_solution(). As for any non-const method of a Solver, two
+  * threads do not call them on the same LagrangianDualSolver at once [see
+  * Solver::lock()]. */
 
  void get_var_solution( Configuration * solc = nullptr ) override;
 
@@ -1868,6 +1939,7 @@ public:
     1 , // intSparseLagPairs (default on; sparse path is bit-equivalent
         //                   to dense and unlocks DoEasy=1 in LDS)
     0 , // intRecursive (default off: the children are the components)
+    0 , // intPoolLog
    };
 
   if( ( par >= intLastParCDAS ) && ( par < intLastLDSlvPar ) )
@@ -1886,13 +1958,14 @@ public:
  
  [[nodiscard]] const std::string & get_dflt_str_par( idx_type par ) const
   override {
-  static const std::array< std::string , 6 > dflt_str_par = {
+  static const std::array< std::string , 7 > dflt_str_par = {
    "FakeCDASolver" ,  // str_LDSlv_ISName
    "" ,               // str_LDSlv_ISCfg
    "" ,               // str_LagBF_BCfg
    "" ,               // str_LagBF_BSCfg
    "" ,               // str_LDBlck_BCfg
-   ""                 // str_LDBlck_BSCfg
+   "" ,               // str_LDBlck_BSCfg
+   ""                 // str_LagBF_CCfg
    };
 
   if( ( par >= strLastParCDAS ) && ( par < strLastLDSlvPar ) )
@@ -1943,6 +2016,7 @@ public:
    case( intPushCostToOwner ):   return( PushCostToOwner );
    case( intSparseLagPairs ):    return( SparseLagPairs );
    case( intRecursive ):         return( Recursive );
+   case( intPoolLog ):           return( PoolLog );
    }
 
   return( InnerSolver->get_int_par( int_par_lds( par ) ) );
@@ -1967,6 +2041,7 @@ public:
    case( str_LagBF_BSCfg ):  return( LagBF_BSCfg );
    case( str_LDBlck_BCfg ):  return( LDBlck_BCfg );
    case( str_LDBlck_BSCfg ): return( LDBlck_BSCfg );
+   case( str_LagBF_CCfg ):   return( LagBF_CCfg );
    }
 
   return( InnerSolver->get_str_par( str_par_lds( par ) ) );
@@ -2015,7 +2090,8 @@ public:
    { "int_InnerS_WDualSCfg" , int_InnerS_WDualSCfg } ,
    { "intPushCostToOwner"   , intPushCostToOwner } ,
    { "intSparseLagPairs"    , intSparseLagPairs } ,
-   { "intRecursive"         , intRecursive }
+   { "intRecursive"         , intRecursive } ,
+   { "intPoolLog"           , intPoolLog }
    };
 
   const auto it = int_pars_map.find( name );
@@ -2042,7 +2118,8 @@ public:
    { "str_LagBF_BCfg"   , LagrangianDualSolver::str_LagBF_BCfg } ,
    { "str_LagBF_BSCfg"  , LagrangianDualSolver::str_LagBF_BSCfg } ,
    { "str_LDBlck_BCfg"  , LagrangianDualSolver::str_LDBlck_BCfg } ,
-   { "str_LDBlck_BSCfg" , LagrangianDualSolver::str_LDBlck_BSCfg }
+   { "str_LDBlck_BSCfg" , LagrangianDualSolver::str_LDBlck_BSCfg } ,
+   { "str_LagBF_CCfg"   , LagrangianDualSolver::str_LagBF_CCfg }
    };
 
   const auto it = str_pars_map.find( name );
@@ -2092,10 +2169,10 @@ public:
 
  [[nodiscard]] const std::string & int_par_idx2str( idx_type idx )
   const override {
-  static const std::array< std::string , 7 > int_pars_str = {
+  static const std::array< std::string , 8 > int_pars_str = {
    "int_LDSlv_iBCopy" , "int_LDSlv_NNMult" , "int_InnerS_WVarSCfg" ,
    "int_InnerS_WDualSCfg" , "intPushCostToOwner" , "intSparseLagPairs" ,
-   "intRecursive" };
+   "intRecursive" , "intPoolLog" };
 
   if( ( idx >= intLastParCDAS ) && ( idx < intLastLDSlvPar ) )
    return( int_pars_str[ idx - intLastParCDAS ] );
@@ -2114,9 +2191,10 @@ public:
 
  [[nodiscard]] const std::string & str_par_idx2str( idx_type idx )
   const override {
-  static const std::array< std::string , 6 > str_pars_str = {
+  static const std::array< std::string , 7 > str_pars_str = {
    "str_LDSlv_ISName" , "str_LDSlv_ISCfg" , "str_LagBF_BCfg" ,
-   "str_LagBF_BSCfg" , "str_LDBlck_BCfg" , "str_LDBlck_BSCfg" };
+   "str_LagBF_BSCfg" , "str_LDBlck_BCfg" , "str_LDBlck_BSCfg" ,
+   "str_LagBF_CCfg" };
 
   if( ( idx >= strLastParCDAS ) && ( idx < strLastLDSlvPar ) )
    return( str_pars_str[ idx - strLastParCDAS ] );
@@ -2205,6 +2283,7 @@ public:
 
 /*--------------------------------------------------------------------------*/
 /*--------------------------- PROTECTED TYPES ------------------------------*/
+/*--------------------------------------------------------------------------*/
 /*--------------------------------------------------------------------------*/
 /** Small private "copy" of AbstractBlock, for the Block representing the
  * Lagrangian Dual that LagrangianDualSolver constructs.
@@ -2570,6 +2649,56 @@ FRowConstraint * constraint_with_index( Index i ) {
                             const Block * cblock ) const;
 
 /*--------------------------------------------------------------------------*/
+ /// the weights of the sub-Block of \p from given to those of \p copy
+ /** Gives each sub-Block of \p copy, at any depth, the weight of the
+  * Objective and the constraints weight of the sub-Block of \p from in the
+  * same position [see Block::set_objective_weight() and
+  * Block::set_constraints_weight()], which get_R3_Block() does not carry and
+  * AbstractBlock::mirror() does; the two weights, when equal, are set
+  * together [see Block::set_weight()]. No Modification is issued, since no
+  * Solver is registered to \p copy yet. If \p copy has not as many sub-Block
+  * as \p from somewhere in the tree, std::invalid_argument is thrown when a
+  * sub-Block of \p from there, or below, has a weight other than 1, which
+  * \p copy could not carry. The weights of \p from itself are not given. */
+
+ static void copy_weights( const Block * from , Block * copy ) {
+  const auto n = from->get_number_nested_Blocks();
+  if( copy->get_number_nested_Blocks() != n ) {
+   if( has_weights( from ) )
+    throw( std::invalid_argument( "LagrangianDualSolver::copy_weights: the "
+     "copy of the Block [see Block::get_R3_Block()] has not its sub-Block, "
+     "some of which have a weight other than 1" ) );
+   return;
+   }
+  for( Index i = 0 ; i < n ; ++i ) {
+   const auto f = from->get_nested_Block( i );
+   const auto c = copy->get_nested_Block( i );
+   const double wo = f->get_objective_weight();
+   const double wc = f->get_constraints_weight();
+   if( wo == wc )
+    c->set_weight( wo , eNoMod );
+   else {
+    c->set_objective_weight( wo , eNoMod );
+    c->set_constraints_weight( wc , eNoMod );
+    }
+   copy_weights( f , c );
+   }
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// whether a sub-Block of \p b, at any depth, has a weight other than 1
+
+ static bool has_weights( const Block * b ) {
+  for( Index i = 0 ; i < b->get_number_nested_Blocks() ; ++i ) {
+   const auto f = b->get_nested_Block( i );
+   if( ( f->get_objective_weight() != 1 ) ||
+       ( f->get_constraints_weight() != 1 ) || has_weights( f ) )
+    return( true );
+   }
+  return( false );
+  }
+
+/*--------------------------------------------------------------------------*/
 
  void set_PushCostToOwner( void );
 
@@ -2593,6 +2722,13 @@ FRowConstraint * constraint_with_index( Index i ) {
 
  /// true if the decomposable descendants are decomposed in turn
  bool Recursive;
+
+ bool PoolLog;  ///< whether the log reports what the global pools did
+
+ /// the entries of the global pools moved and deleted at the last line of
+ /// the log [see intPoolLog]
+ unsigned long f_pool_moved_log = 0;
+ unsigned long f_pool_purged_log = 0;
  ///< true if dual pairs with empty Lagrangian term are skipped in set_Block
 
  std::string ISName;  ///< classname of the inner Solver
@@ -2606,6 +2742,16 @@ FRowConstraint * constraint_with_index( Index i ) {
  ///< the filename for the BlockSolverConfig of individual LagBFunction
 
  std::string LDBlck_BCfg;  ///< the filename for the BlockConfig of the LD
+
+ std::string LagBF_CCfg;
+ ///< the filename for the ComputeConfig of the LagBFunction
+
+ /// the Configuration read from LagBF_CCfg, or nullptr
+ /** The ComputeConfig, or the "meta" one (a map from the classname() of
+  * the inner Block to the ComputeConfig), read and checked by set_par()
+  * from the file str_LagBF_CCfg, which set_Block() applies to each
+  * LagBFunction [see str_LagBF_CCfg]. */
+ Configuration * f_LagBF_CCfg = nullptr;
 
  std::string LDBlck_BSCfg;
  ///< the filename for the BlockSolverConfig of the LD
@@ -2665,6 +2811,16 @@ FRowConstraint * constraint_with_index( Index i ) {
   * given, else f_DBSCfg; nullptr if none applies. Defined out-of-line since it
   * dynamic_cast<>s to the (here incomplete) BlockSolverConfig. */
  BlockSolverConfig * default_BSCfg_for( Block * inner ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// the ComputeConfig of f_LagBF_CCfg for the given inner Block, or nullptr
+
+ ComputeConfig * LagBF_CCfg_for( Block * inner ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// reads and checks the file of str_LagBF_CCfg [see], throws if wrong
+
+ static Configuration * read_LagBF_CCfg( const std::string & file );
 
  /// the cleared BlockSolverConfig that configured the Lagrangian Dual
  /** The clone of f_BSCfg that has actually been apply()-ed to LagrDual,
@@ -2820,13 +2976,22 @@ FRowConstraint * constraint_with_index( Index i ) {
  /// takes the components from their fathers back to whoever holds them
  /** The first of nested calls sets v_component[ i ] as the son of
   * v_held[ i ] and hands to the latter the Modification the component
-  * issued while it was given back [see add_Modification()]. */
+  * issued while it was given back [see add_Modification()]. The fathers
+  * and f_held change with the components owned, by the caller or else by
+  * this Solver for the time of the change (f_Block, or each component when
+  * another entity in this thread owns f_Block or one of its sub-Block),
+  * since whoever issues a Modification in a component reads its father
+  * [see Block::add_Modification()] and f_held [see add_Modification()], and
+  * has to own the component, or one of its ancestors, to change it: a
+  * Modification issued by another thread sees the components either held or
+  * given back, never halfway. */
 
  void hold_components( void );
 
  /// gives the components back to their fathers
  /** The last of nested calls records in v_held[ i ] the father of
-  * v_component[ i ] and makes it the son of v_father[ i ] again. */
+  * v_component[ i ] and makes it the son of v_father[ i ] again, with the
+  * components owned as in hold_components(). */
 
  void release_components( void );
 
@@ -2936,6 +3101,18 @@ FRowConstraint * constraint_with_index( Index i ) {
 
  bool easy_component( Index b ) const;
 
+ /// get_var_solution() past the components held and unlocked
+ /** What get_var_solution() does once it has held [see ComponentHold] and
+  * unlocked [see ComponentUnlock] the components, so that it can lock them
+  * again if this throws. */
+
+ void get_var_solution_held( Configuration * solc );
+
+ /// get_dual_solution() past the components held and unlocked
+ /** As get_var_solution_held(), for get_dual_solution(). */
+
+ void get_dual_solution_held( Configuration * solc );
+
  /// unlocks the components that f_Block, locked by this Solver, has locked
  /** A component stays among the sub-Block of its father while it is held,
   * hence locking f_Block locks it too. If f_Block stays locked by this
@@ -2943,27 +3120,72 @@ FRowConstraint * constraint_with_index( Index i ) {
   * compute() had locked it and given its own id to this Solver, the
   * LagBFunction of a component, which locks it with its own id, could not:
   * the components locked by this Solver are unlocked for the lifetime of the
-  * object, and locked again after, since unlocking f_Block unlocks them. */
+  * object, and locked again by relock(), or by the destructor if relock()
+  * has not been called, since unlocking f_Block unlocks them.
+  *
+  * A component that cannot be locked again, because some other entity of
+  * the same thread has taken it meanwhile (which f_Block, still locked, does
+  * not prevent), would make the unlock() of f_Block throw later on, half
+  * way, with the mutex of f_Block still taken. Hence relock() throws
+  * std::runtime_error at once; called while an exception is handled, i.e.,
+  * in a catch block, it throws it by std::throw_with_nested(), so that the
+  * exception being handled is nested into it rather than lost. The
+  * destructor cannot throw while an exception is leaving the scope of the
+  * object, and the users of the class therefore call relock() in a catch
+  * block before letting an exception go [see compute() and
+  * get_var_solution()].
+  *
+  * A component taken meanwhile by an entity of another thread is waited
+  * for, as Block::lock() does: this cannot deadlock under the rule of
+  * Block::lock(), by which that entity, owning the component, never tries
+  * to own f_Block, which includes it. The object is only used under the
+  * mutex of this Solver, the lock and the unlock of a Block by the same
+  * owner from two threads at once being not allowed [see Block::lock()]. */
 
  class ComponentUnlock {
   public:
   explicit ComponentUnlock( LagrangianDualSolver & lds ) : f_lds( lds ) {
-   if( lds.f_id && lds.f_Block->is_owned_by( lds.f_id ) )
+   if( lds.f_id && lds.f_Block->is_owned_by( lds.f_id ) ) {
+    f_unlocked.reserve( lds.v_component.size() );  // no throw past unlock()
     for( auto c : lds.v_component )
      if( c->is_owned_by( lds.f_id ) ) {
       c->unlock( lds.f_id );
       f_unlocked.push_back( c );
       }
+    }
    }
-  ~ComponentUnlock() {
+
+  /// locks again the components unlocked, throwing if one cannot be
+  void relock( void ) {
+   bool failed = false;
    for( auto c : f_unlocked )
-    c->lock( f_lds.f_id );
+    if( ! c->lock( f_lds.f_id ) )
+     failed = true;
+   f_unlocked.clear();
+   if( ! failed )
+    return;
+   const std::runtime_error e( "LagrangianDualSolver: unable to lock a "
+			       "component again" );
+   if( std::current_exception() )
+    std::throw_with_nested( e );
+   throw( e );
+   }
+
+  ~ComponentUnlock() noexcept( false ) {
+   if( f_unlocked.empty() )
+    return;
+   if( std::uncaught_exceptions() <= f_exceptions )
+    relock();
+   else  // locked again all the same, but nothing can be thrown here
+    for( auto c : f_unlocked )
+     c->lock( f_lds.f_id );
    }
   ComponentUnlock( const ComponentUnlock & ) = delete;
   ComponentUnlock & operator=( const ComponentUnlock & ) = delete;
   private:
   LagrangianDualSolver & f_lds;
   std::vector< Block * > f_unlocked;
+  int f_exceptions = std::uncaught_exceptions();  ///< those leaving already
   };
 
  /// holds the components for the lifetime of the object

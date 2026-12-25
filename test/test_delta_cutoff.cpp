@@ -36,7 +36,10 @@
  *
  * Each case is run on a minimization and on a maximization problem; the
  * value of intDeltaCutOff that each Solver reads back is checked, and so is
- * that a value other than 0 and 1 is refused.
+ * that a value other than 0 and 1 is refused. Last, get_Solution() after
+ * the first solve, on a minimization problem, has to leave the Block owned
+ * by the Solver if it was, and to throw std::runtime_error, leaving the
+ * Block to its owner, if another entity of the same thread owns it.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -302,6 +305,52 @@ static void test_region( bool max , std::size_t k )
  }
 
 /*--------------------------------------------------------------------------*/
+/// get_Solution() after a solve leaves the Block to whoever owns it: to the
+/// Solver itself, and to another entity of this thread, which it cannot
+/// lock() and which makes it throw std::runtime_error
+
+static void test_lock( std::size_t k )
+{
+ const auto what = name( "lock" , false , k );
+ Run r;
+ start( r , false );
+ first_solve( r , k , 1 , what );
+ auto s = r.solver[ k ];
+
+ if( ! r.root->lock( s->id() ) )
+  throw( std::runtime_error( "unable to lock the Block" ) );
+ auto sol = s->get_Solution();
+ check( sol , what + ": no Solution of a Block that the Solver owns" );
+ delete sol;
+ check( r.root->is_owned_by( s->id() ) ,
+	what + ": get_Solution() unlocks a Block that the Solver owned" );
+ r.root->unlock( s->id() );
+
+ int other = 0;
+ if( ! r.root->lock( & other ) )
+  throw( std::runtime_error( "unable to lock the Block" ) );
+ bool refused = false;
+ try {
+  delete s->get_Solution();
+  }
+ catch( const std::runtime_error & ) {
+  refused = true;
+  }
+ catch( const std::logic_error & e ) {
+  check( false , what + ": get_Solution() unlocks a Block it does not "
+	 "own: " + e.what() );
+  }
+ check( refused , what + ": get_Solution() of a Block it cannot lock does "
+	"not throw std::runtime_error" );
+ check( r.root->is_owned_by( & other ) ,
+	what + ": get_Solution() takes the Block from its owner" );
+ if( r.root->is_owned_by( & other ) )
+  r.root->unlock( & other );
+
+ finish( r );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 static void test_parameter( void )
 {
@@ -350,6 +399,8 @@ int main( void )
     test_region( max , k );
     }
    }
+  for( std::size_t k : { 0 , 1 } )
+   test_lock( k );
   }
  catch( const std::exception & e ) {
   std::cout << "FAILED: exception " << e.what() << std::endl;

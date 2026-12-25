@@ -19,6 +19,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that `get_dual_solution()` throws without `int_InnerS_WVarSCfg` and that
   with it the duals of the components give a valid cut
 
+- `str_LagBF_CCfg`, the file of a `ComputeConfig` (or of a "meta" one, by
+  the `classname()` of the inner `Block`, as `str_LagBF_BSCfg`) that
+  `set_Block()` applies to every `LagBFunction` after its
+  `BlockSolverConfig`, e.g., `intPoolSides` 1; only the parameters that the
+  `LagBFunction` keeps for itself may be in it, and `set_par()` reads and
+  checks the file, throwing `std::invalid_argument` and keeping the previous
+  one if it cannot be read, is not a differential `ComputeConfig`, has an
+  "extra" `Configuration`, sets another parameter or names a `strChkCfg`
+  that cannot be read
+
+- `intPoolLog`, which at the end of each `compute()` writes in the log one
+  line with the entries of the global pools of the `LagBFunction` that
+  followed a change of the sides and those deleted since the previous line
+
+- `test_lagbf_ccfg()` and `test_parameter_indices()` in
+  `LagrangianDualSolver_unit_test`, with `BSPar-ccfg.txt`,
+  `LDCfg-<case>.txt` and `LBFCfg-<case>.txt`
+
 - `stop_cut_test`, which stops the Lagrangian Dual of a small linear
   program at its iteration limit and checks that the cut made of the bound
   and of the duals of the components is below the value at other
@@ -136,6 +154,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the protected type `LagrangianDualSolver::ModLock` is gone: the active
+  locks on the queue of the `Modification`, also those of
+  `PrimalProximalHeur`, are taken by the `FlagLock` of SMS++, which does the
+  same
+
+- the comments say that with `int_LDSlv_iBCopy` a change of a sub-`Block`
+  reaches its copy only through its `map_forward_Modification()`, which
+  maps the physical `Modification` and not the abstract ones, so that a
+  change made to the abstract representation of the sub-`Block` alone is
+  not seen by the Lagrangian Dual
+
 - `get_dual_solution()` throws `std::logic_error` when the dual solution of
   a component that the inner Solver handles as an easy one is asked for
   (with `nullptr`, or by any `Configuration` choosing it) and
@@ -145,6 +174,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the values they had, say NaN, which `InvestmentFunction` then rejected;
   the duals of the relaxed constraints alone need no such `Configuration`
   (since SMS++ 0.9.0)
+
+- `intPoolLog` comes after `intRecursive` and `str_LagBF_CCfg` after
+  `str_LDBlck_BSCfg`, so the indices of the parameters of the inner `Solver`
+  [see `int_par_lds()` and `str_par_lds()`] and those of the derived
+  classes (`PrimalProximalHeur`, `LagrangianDualRelaxationSolver`,
+  `LagrangianDualRelaxationSolverML`) shift by one; by name nothing changes
 
 - with `intRecursive`, the weight of the `Block`s relaxed above a component
   (e.g., the probability of the scenario of a unit) is put on the component
@@ -249,6 +284,94 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for [see `SMSppSOplugin` in `lib/makefile-shared` of SMS++]
 
 ### Fixed
+
+- the copy of a sub-`Block` that `LagrangianDualSolver` makes with
+  `int_LDSlv_iBCopy`, and the copy of the `Block` on which
+  `PrimalProximalHeur` solves the restricted problems of the primal
+  recovery with `strRecoveryBCfg`, are given by `copy_weights()` the
+  weights of the `Objective` and the constraints weights of all the
+  sub-`Block`, at any depth, and not only those of the copied `Block`
+  (which `PrimalProximalHeur` did not give either): `get_R3_Block()` does
+  not carry them, and the copy was a problem in which every sub-`Block`
+  counted once; `copy_weights_test` checks both with weights other than 1
+  below the copied `Block`
+
+- `LagrangianDualSolver::compute()` holds its mutex by a
+  `std::unique_lock< Solver >` taken before the components are held and
+  unlocked, so that they are locked again and released under it, while
+  before both happened after `unlock()`, when another thread could already
+  run `compute()` and unlock them with the same identity; a component that
+  another owner of the same thread has taken while the inner Solver ran,
+  and that cannot therefore be locked again, makes `compute()`,
+  `has_var_solution()`, `get_var_solution()` and `get_dual_solution()`
+  throw `std::runtime_error` also when they are leaving by an exception of
+  the inner Solver, which is nested into it (by `std::throw_with_nested()`)
+  rather than letting the failure go unnoticed until a later `unlock()` of
+  the `Block` threw half way with its mutex taken; `component_lock_test`
+  checks it, and `get_dual_solution()` names itself, not
+  `get_var_solution()`, when the Lagrangian Dual is not formed
+
+- `LagrangianDualSolver::set_Block()` gives the lock of the `Block` back
+  also when it refuses the `Block` by an exception, which left it locked
+  forever, and so do `LagrangianDualRelaxationSolver::get_Solution()` and
+  `get_true_solution()` when writing the solution throws (by the
+  `BlockLock` of SMS++); the last two no longer give back the lock of an
+  owner that owns the `Block` already, and throw `std::runtime_error` when
+  it cannot be locked; they lock it with the identity of the `Solver` [see
+  `Solver::id()`], and `delta_cutoff_test` checks both cases
+
+- The components that `LagrangianDualSolver` unlocks for its inner
+  `Solver` while it keeps `f_Block` locked are checked when they are locked
+  again: one that cannot be (because another entity has taken it
+  meanwhile) throws `std::runtime_error` at once, unless an exception is
+  already leaving, rather than making a later `unlock()` of `f_Block` throw
+
+- `PrimalProximalHeur` solves the components of its consensus recovery on
+  the threads that the process can create, the calling one included, when it
+  cannot create all of those that `intMaxThread` asks for
+  (`std::system_error`); before, the process ended in `std::terminate()`
+
+- `PrimalProximalHeur::solve_restricted()`, which writes the true costs
+  over the proximal term in the `Objective` of each component before the
+  restricted problem of a primal recovery (RINS, the improvement, the stages
+  of `strRecoveryBSC`), does so without the father of the `LagBFunction`, as
+  `add_penalty_terms()` and `remove_penalty_terms()` do: forwarded to the
+  `Block`, these `Modification` reached the other `LagrangianDualSolver`
+  attached to it, which from then on did not see the changes that followed
+  (say, of the capacities of a `GeneralizedAssignmentBlock`) and solved the
+  old problem
+
+- `PrimalProximalHeur::process_outstanding_Modification()` takes the queue
+  of the `Modification` under `f_mod_lock` and gives it back before
+  processing it: `initialize()` with `intPenConstrBins` adds `Variable` to
+  the `Objective` of the sub-`Block`, whose `Modification` came back to
+  `add_Modification()` and spun forever on the lock held, and an exception
+  (of `add_variable()`, of `write()` on a fixed `Variable`) left it held;
+  the `Modification` taken go back to the queue if it throws, and the
+  stored solutions not yet checked stay there; `compute()` gives back the
+  `Block` and the mutex of the `Solver` if that throws, which were left
+  taken, and sizes the vector of the binary `Variable` after the
+  `Modification`, which may change their number, while it was sized before
+  them and written past its end; with a test in `exception_safety_test`
+
+- the active locks on the queue of the `Modification` of
+  `LagrangianDualSolver` are given back also when an operation under them
+  throws (say, the `std::bad_alloc` of a `push_back()`), by a scoped lock
+
+- with the sub-`Block` not copied, the father of the components, and the
+  count of the holds of the components that `add_Modification()` reads,
+  are changed by `set_Block()`, `compute()`, `get_var_solution()` and
+  `get_dual_solution()`, and when the Lagrangian Dual is dismantled, only
+  with the components owned, by the caller or else by this Solver for the
+  time of the change: they were changed after `set_Block()` and
+  `compute()` had unlocked the `Block`, by `get_var_solution()` and
+  `get_dual_solution()` without locking it, and the count was changed
+  outside the change of the fathers, so that a `Modification` issued
+  meanwhile by another thread in a component it owned read a father being
+  written, or a component held with the count of one given back, and was
+  lost or seen twice; `component_lock_test` (CMake and makefile) checks
+  that `get_var_solution()` and `get_dual_solution()` wait while another
+  thread owns the `Block`
 
 - `partial_solution_test`, `delta_cutoff_test`, `proximal_inplace_test`,
   `exception_safety_test`, `shared_components_test` and `stop_cut_test`,
