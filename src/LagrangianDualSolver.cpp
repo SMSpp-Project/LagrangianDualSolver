@@ -388,6 +388,8 @@ void LagrangianDualSolver::set_Block( Block * block )
 	      "LagrangianDualSolver: mixed min/max sub-Block Objective" ) );
 
   v_LBF[ i ] = lbfi;
+  if( f_log )  // the log of the Solver of the sub-Block [see set_log()]
+   lbfi->set_inner_log( f_log );
   auto osbi = new FRealObjective( sbi , lbfi );
   osbi->set_sense( f_max ? Objective::eMin : Objective::eMax , eNoMod );
   sbi->set_objective( osbi );

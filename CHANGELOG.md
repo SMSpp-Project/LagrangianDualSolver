@@ -260,6 +260,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `LagrangianDualSolver::set_log()`, and that of `PrimalProximalHeur`,
+  give the log also to the Solver of the sub-Blocks, through
+  `LagBFunction::set_inner_log()` of SMS++, which gives it also to those
+  that the BlockSolverConfig of the `LagBFunction` registers only at its
+  first `compute()`; before, only the inner Solver had it, and the Solver
+  of the sub-Blocks logged nothing even when a tool gave the log to the
+  Solver of each sub-Block (`-v3`), since they did not exist yet
+
 - the copy of a sub-`Block` that `LagrangianDualSolver` makes with
   `int_LDSlv_iBCopy`, and the copy of the `Block` on which
   `PrimalProximalHeur` solves the restricted problems of the primal

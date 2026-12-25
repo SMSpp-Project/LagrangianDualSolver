@@ -581,10 +581,10 @@ class PrimalProximalHeur : public LagrangianDualSolver
 
 /*--------------------------------------------------------------------------*/
  /// set the ostream for the PrimalProximalHeur log
+ /** As LagrangianDualSolver::set_log(). */
 
  void set_log( std::ostream * log_stream = nullptr ) override {
-  f_log = log_stream;
-  InnerSolver->set_log( f_log );
+  LagrangianDualSolver::set_log( log_stream );
   }
 
 /** @} ---------------------------------------------------------------------*/

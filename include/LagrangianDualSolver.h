@@ -1432,15 +1432,17 @@ public:
 
 /*--------------------------------------------------------------------------*/
  /// set the ostream for the LagrangianDualSolver log
+ /** The log goes to the inner Solver and, through their LagBFunction, to
+  * the Solver of the sub-Blocks, also those that the BlockSolverConfig of a
+  * LagBFunction registers only at its first compute() [see
+  * LagBFunction::set_inner_log()]. */
 
  void set_log( std::ostream * log_stream = nullptr ) override {
   f_log = log_stream;
   InnerSolver->set_log( f_log );
-  /*!!
   for( auto lbf : v_LBF )
-   for( auto s : lbf->get_inner_block()->get_registered_solvers() )
-    s->set_log( f_log );
-    !!*/
+   if( lbf )
+    lbf->set_inner_log( f_log );
   }
 
 /** @} ---------------------------------------------------------------------*/
