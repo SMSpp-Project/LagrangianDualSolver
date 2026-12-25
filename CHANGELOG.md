@@ -248,6 +248,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `LagrangianDualSolver` are given back also when an operation under them
   throws (say, the `std::bad_alloc` of a `push_back()`), by a scoped lock
 
+- with the sub-`Block` not copied, the father of the components, and the
+  count of the holds of the components that `add_Modification()` reads,
+  are changed by `set_Block()`, `compute()`, `get_var_solution()` and
+  `get_dual_solution()`, and when the Lagrangian Dual is dismantled, only
+  with the components owned, by the caller or else by this Solver for the
+  time of the change: they were changed after `set_Block()` and
+  `compute()` had unlocked the `Block`, by `get_var_solution()` and
+  `get_dual_solution()` without locking it, and the count was changed
+  outside the change of the fathers, so that a `Modification` issued
+  meanwhile by another thread in a component it owned read a father being
+  written, or a component held with the count of one given back, and was
+  lost or seen twice; `component_lock_test` (CMake and makefile) checks
+  that `get_var_solution()` and `get_dual_solution()` wait while another
+  thread owns the `Block`
+
 - `partial_solution_test`, `delta_cutoff_test`, `proximal_inplace_test`,
   `exception_safety_test`, `shared_components_test` and `stop_cut_test`,
   whose files solve the sub-Block and the master problem with

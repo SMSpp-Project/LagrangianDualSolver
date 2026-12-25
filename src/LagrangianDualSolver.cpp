@@ -162,6 +162,43 @@ static const char * row_kind_name( unsigned char kind )
  }
 
 /*--------------------------------------------------------------------------*/
+
+namespace {
+
+// owns for \p id, for the lifetime of the object, \p root, which includes
+// the components \p comp, unless \p id owns it already; Block::lock() waits
+// for an owner in another thread, and refuses only when \p root, or one of
+// its sub-Block, is owned by another entity in this very thread, which
+// therefore cannot be changing it now: then each component is owned in
+// turn, unless \p id or another entity in this thread owns it already
+class ComponentsLock {
+ public:
+ ComponentsLock( Block * root , const std::vector< Block * > & comp ,
+                 void * id ) : f_id( id ) {
+  if( root->is_owned_by( id ) )
+   return;
+  if( root->lock( id ) ) {
+   f_locked.push_back( root );
+   return;
+   }
+  for( auto c : comp )
+   if( ( ! c->is_owned_by( id ) ) && c->lock( id ) )
+    f_locked.push_back( c );
+  }
+ ~ComponentsLock() {
+  for( auto b : f_locked )
+   b->unlock( f_id );
+  }
+ ComponentsLock( const ComponentsLock & ) = delete;
+ ComponentsLock & operator=( const ComponentsLock & ) = delete;
+ private:
+ void * f_id;
+ std::vector< Block * > f_locked;
+ };
+
+}  // end( anonymous namespace )
+
+/*--------------------------------------------------------------------------*/
 /*----------------------------- STATIC MEMBERS -----------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -892,6 +929,9 @@ void LagrangianDualSolver::set_Block( Block * block )
  // other Solver attached to it [see v_held]
 
  if( ! iBCopy ) {
+  // add_Modification() reads v_held, f_held and f_comp_index on the thread
+  // of whoever issues a Modification in a component, who owns it
+  ComponentsLock locked( f_Block , v_component , f_id );
   f_comp_index.clear();
   for( Index i = 0 ; i < f_nsb ; ++i )
    f_comp_index[ v_component[ i ] ] = i;
@@ -2279,6 +2319,8 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
  // when the Lagrangian Dual was formed; once it is done they are with their
  // fathers for good, hence nothing is held any longer
  if( ! v_held.empty() ) {
+  // as in set_Block(), with the components owned
+  ComponentsLock locked( f_Block , v_component , f_id );
   hold_components();
   v_held.clear();
   v_missed.clear();
@@ -2309,14 +2351,13 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
  clear_LD_BlockConfig( keepcfg );
  clear_inner_BlockConfig();
 
- // if necessary put back the sub_Block; this must not fail, since it is
- // also what the destructor does: Block::lock() waits for an owner in
- // another thread, and refuses only when the Block (or one of its sub-Block)
- // is owned by another entity in this very thread, which therefore cannot be
- // changing it now, so that in that case the sub-Block are put back without
- // owning f_Block
+ // if necessary put back the sub_Block, with the components owned [see
+ // hold_components()]; this must not fail, since it is also what the
+ // destructor does, and it does not: a component owned by another entity in
+ // this very thread is put back without owning it, as that entity cannot be
+ // changing it now
  if( ! iBCopy ) {
-  bool owned = f_Block->is_owned_by( f_id ) || ( ! f_Block->lock( f_id ) );
+  ComponentsLock locked( f_Block , v_component , f_id );
 
   // remove the sub-Block from the LagBFunction, but do not delete them;
   // rather, re-attach each of them to its original father
@@ -2327,9 +2368,6 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
    v_component[ i ]->set_f_Block( v_father[ i ] );
    }
   weigh_components( false );  // the components get their own weight back
-
-  if( ! owned )
-   f_Block->unlock( f_id );
   }
 
  // LagrDual is a LagrangianDualBlock, i.e., an AbstractBlock, and therefore
@@ -2464,13 +2502,26 @@ LagrangianDualSolver::Index LagrangianDualSolver::destination_of(
 
 void LagrangianDualSolver::hold_components( void )
 {
- if( v_held.empty() || ( f_held++ ) )  // nothing to hold, or already held
+ if( v_held.empty() )  // nothing to hold
   return;
+
+ if( f_held ) {        // already held
+  ++f_held;
+  return;
+  }
+
+ // the father of a component is read by whoever issues a Modification in it
+ // [see Block::add_Modification()], and f_held by add_Modification(); that
+ // entity has to own the component, or one of its ancestors, to change it:
+ // the components are owned while the fathers and f_held change together,
+ // whether or not the caller owns them
+ ComponentsLock locked( f_Block , v_component , f_id );
 
  for( Index i = 0 ; i < f_nsb ; ++i )
   set_father( v_component[ i ] , v_held[ i ] ,
 	      v_held[ i ] && v_held[ i ]->anyone_there() );
  weigh_components( true );
+ f_held = 1;
 
  // the Modification kept aside while the components were given back
  std::vector< Lst_sp_Mod > missed( f_nsb );
@@ -2506,8 +2557,17 @@ void LagrangianDualSolver::hold_components( void )
 
 void LagrangianDualSolver::release_components( void )
 {
- if( v_held.empty() || ( --f_held ) )  // nothing held, or still held
+ if( v_held.empty() )  // nothing held
   return;
+
+ if( f_held > 1 ) {    // still held
+  --f_held;
+  return;
+  }
+
+ // the components are owned while the fathers and f_held change together
+ // [see hold_components()]
+ ComponentsLock locked( f_Block , v_component , f_id );
 
  // the LagrangianDualSolver listens to f_Block, and therefore to all the
  // components given back to their father, even when it is not yet in the
@@ -2518,6 +2578,7 @@ void LagrangianDualSolver::release_components( void )
   v_held[ i ] = v_component[ i ]->get_f_Block();
   set_father( v_component[ i ] , v_father[ i ] , true );
   }
+ f_held = 0;
  }  // end( LagrangianDualSolver::release_components )
 
 /*--------------------------------------------------------------------------*/

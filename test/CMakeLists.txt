@@ -180,6 +180,22 @@ if (TARGET SMS++::BundleSolver)
     set_tests_properties(reweight_test PROPERTIES SKIP_RETURN_CODE 77)
 endif ()
 
+# ----- component_lock_test ------------------------------------------------- #
+# get_var_solution() and get_dual_solution() wait while another thread owns
+# the Block, since the father of the components is changed only with the
+# Block owned; it reads BSPar-sol.txt and the files it names from the
+# working directory, and it is skipped without Gurobi
+if (TARGET SMS++::BundleSolver)
+    add_executable(component_lock_test test_component_lock.cpp)
+    target_link_libraries(component_lock_test PRIVATE
+                          SMS++::LagrangianDualSolver
+                          SMS++::BundleSolver)
+    add_test(NAME component_lock_test
+             COMMAND component_lock_test
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(component_lock_test PROPERTIES SKIP_RETURN_CODE 77)
+endif ()
+
 # ----- the label of this module's tests ------------------------------------ #
 
 # The label lets the module CI select exactly the tests exercising this module

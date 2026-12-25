@@ -1620,7 +1620,15 @@ public:
   * otherwise.
   *
   * If solc == nullptr, or any other Configuration, the variable solution is
-  * constructed for all the sub-Block. */
+  * constructed for all the sub-Block.
+  *
+  * Unless the sub-Block are copied, the components are taken by their
+  * LagBFunction for the time of the call [see hold_components()], and the
+  * Block is owned, if the caller does not own it, while their fathers are
+  * changed: the call waits if another thread owns the Block. The same holds
+  * for get_dual_solution(). As for any non-const method of a Solver, two
+  * threads do not call them on the same LagrangianDualSolver at once [see
+  * Solver::lock()]. */
 
  void get_var_solution( Configuration * solc = nullptr ) override;
 
@@ -2851,13 +2859,22 @@ FRowConstraint * constraint_with_index( Index i ) {
  /// takes the components from their fathers back to whoever holds them
  /** The first of nested calls sets v_component[ i ] as the son of
   * v_held[ i ] and hands to the latter the Modification the component
-  * issued while it was given back [see add_Modification()]. */
+  * issued while it was given back [see add_Modification()]. The fathers
+  * and f_held change with the components owned, by the caller or else by
+  * this Solver for the time of the change (f_Block, or each component when
+  * another entity in this thread owns f_Block or one of its sub-Block),
+  * since whoever issues a Modification in a component reads its father
+  * [see Block::add_Modification()] and f_held [see add_Modification()], and
+  * has to own the component, or one of its ancestors, to change it: a
+  * Modification issued by another thread sees the components either held or
+  * given back, never halfway. */
 
  void hold_components( void );
 
  /// gives the components back to their fathers
  /** The last of nested calls records in v_held[ i ] the father of
-  * v_component[ i ] and makes it the son of v_father[ i ] again. */
+  * v_component[ i ] and makes it the son of v_father[ i ] again, with the
+  * components owned as in hold_components(). */
 
  void release_components( void );
 
