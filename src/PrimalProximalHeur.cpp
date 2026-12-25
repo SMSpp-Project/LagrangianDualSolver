@@ -75,6 +75,8 @@
 
 #include <mutex>
 
+#include <system_error>
+
 #include <thread>
 
 #include <unordered_map>
@@ -2258,9 +2260,15 @@ bool PrimalProximalHeur::consensus_recovery( double & cost )
     }
   };
 
+ // a thread that cannot be created (std::system_error) is left out, and
+ // those that have been, this one included, do all the components
  std::vector< std::thread > pool;
- for( Index th = 1 ; th < nt ; ++th )
-  pool.emplace_back( worker );
+ pool.reserve( nt - 1 );
+ try {
+  for( Index th = 1 ; th < nt ; ++th )
+   pool.emplace_back( worker );
+  }
+ catch( const std::system_error & ) {}
  worker();
  for( auto & th : pool )
   th.join();

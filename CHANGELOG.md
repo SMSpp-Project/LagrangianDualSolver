@@ -231,6 +231,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `PrimalProximalHeur` solves the components of its consensus recovery on
+  the threads that the process can create, the calling one included, when it
+  cannot create all of those that `intMaxThread` asks for
+  (`std::system_error`); before, the process ended in `std::terminate()`
+
 - `PrimalProximalHeur::process_outstanding_Modification()` takes the queue
   of the `Modification` under `f_mod_lock` and gives it back before
   processing it: `initialize()` with `intPenConstrBins` adds `Variable` to
