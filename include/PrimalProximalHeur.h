@@ -323,7 +323,10 @@ class PrimalProximalHeur : public LagrangianDualSolver
    * weights of the Block and of its sub-Block at any depth [see
    * LagrangianDualSolver::copy_weights()], and its solution mapped back [see
    * Block::map_back_solution()]; a Block that gives no copy, or a copy of
-   * different shape, leaves the problem unsolved. */
+   * different shape, leaves the problem unsolved. The copy is made with the
+   * Block read_lock()-ed, unless the identity of the Solver [see
+   * Solver::id()] owns it already, and std::runtime_error is thrown if it
+   * cannot be. */
 
   strImproveBSC ,
   ///< filename of the BlockSolverConfig of the improvement of the incumbent

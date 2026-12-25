@@ -200,8 +200,9 @@ endif ()
 # ----- copy_weights_test --------------------------------------------------- #
 # the copies of the components (int_LDSlv_iBCopy) and of the Block of the
 # primal recovery (strRecoveryBCfg) have the weights of the sub-Block at any
-# depth; it reads BSPar-weights.txt and the files it names from the working
-# directory, and it is skipped without Gurobi
+# depth, and the latter is made with the Block read_lock()-ed unless the
+# identity of the Solver owns it; it reads BSPar-weights.txt and the files it
+# names from the working directory, and it is skipped without Gurobi
 if (TARGET SMS++::BundleSolver)
     add_executable(copy_weights_test test_copy_weights.cpp)
     target_link_libraries(copy_weights_test PRIVATE

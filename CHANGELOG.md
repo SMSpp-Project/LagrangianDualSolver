@@ -271,6 +271,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the copy of the `Block` on which `PrimalProximalHeur` solves the
+  restricted problems of the primal recovery and of the RINS
+  (`strRecoveryBCfg`) is made with the `Block` `read_lock()`-ed with the
+  identity of the `Solver`, unless it owns it already, and
+  `std::runtime_error` is thrown if it cannot: `compute()` gives the
+  `Block` back after processing the `Modification`, and `get_R3_Block()`
+  then read it with no lock while another `Solver` could write it;
+  `copy_weights_test` checks a `Block` owned by the entity whose identity
+  is lent, one owned by another entity of the same thread, and that a free
+  one is left free
+
 - `LagrangianDualRelaxationSolver` counts the `Modification` that may
   change the region also while `intDeltaCutOff` is 0, so that a node
   recorded before is not fenced, when it is 1 again, by a bound of a region

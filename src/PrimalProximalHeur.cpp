@@ -1922,6 +1922,15 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
  // component may also carry, and of the caller) are given by position
  Block * blk = f_Block;
  if( ! bcfg.empty() ) {
+  // f_Block is read from here to the fixings given to the copy, which
+  // another Solver could be writing: it is read_lock()-ed, unless f_id owns
+  // it already (compute() only holds it while processing the Modification)
+  BlockLock lck( f_Block , f_id , true );
+  if( ! lck ) {
+   done_with();
+   throw( std::runtime_error( "PrimalProximalHeur::solve_restricted: "
+			      "unable to lock the Block to copy it" ) );
+   }
   Block * copy = nullptr;
   try {
    copy = f_Block->get_R3_Block();
@@ -1985,6 +1994,7 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
     to[ i ]->is_fixed( true , eNoMod );
     }
 
+  lck.unlock();
   blk = copy;
   }
 

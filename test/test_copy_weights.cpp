@@ -33,6 +33,14 @@
  * whose copy has none of them until its own are: the weights have to be
  * given to the copy after that.
  *
+ * The PrimalProximalHeur that solves the primal recovery on a copy makes
+ * it with the Block read_lock()-ed with its identity [see Solver::id()],
+ * unless the identity owns it already: a Block owned by the entity whose
+ * identity is lent to the Solver is solved and stays owned, one owned by
+ * another entity of the same thread makes compute() throw
+ * std::runtime_error and is left to that entity, and once free it is
+ * solved again and left free.
+ *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
@@ -44,6 +52,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -361,6 +370,71 @@ static double run( Solver * s , const std::vector< ColVariable * > & x ,
  }
 
 /*--------------------------------------------------------------------------*/
+/// the PrimalProximalHeur \p s, which solves the primal recovery on a copy
+/// of \p root, on \p root owned by the entity whose identity is lent to
+/// it, owned by another entity of the same thread, and free
+
+static void copy_locked( Solver * s , Block * root ,
+                         const std::vector< ColVariable * > & x ,
+                         const std::vector< ColVariable * > & y ,
+                         const std::string & tag )
+{
+ static int owner = 0;
+ const std::string sn = "PrimalProximalHeur, copy" + tag + ", ";
+ std::vector< double > sol;
+
+ const auto value = [ & ]( const std::string & what ) {
+  try {
+   const double v = run( s , x , y , sn + what , sol );
+   check( v >= Opt - 1e-6 , sn + what + ": value " + std::to_string( v ) +
+          " below the optimum" );
+   }
+  catch( const std::exception & e ) {
+   check( false , sn + what + ": " + e.what() );
+   }
+  };
+
+ const auto give_back = [ & ]( const std::string & what ) {
+  const bool owned = root->is_owned_by( & owner );
+  check( owned , sn + what + ", the Block is taken from its owner" );
+  if( owned )
+   root->unlock( & owner );
+  };
+
+ if( ! root->lock( & owner ) ) {
+  check( false , sn + "identity lent, lock() failed" );
+  return;
+  }
+ s->set_id( & owner );
+ value( "identity lent" );
+ give_back( "identity lent" );
+ s->set_id();
+
+ if( ! root->lock( & owner ) ) {
+  check( false , sn + "owned, lock() failed" );
+  return;
+  }
+ std::string what;
+ try {
+  s->compute();
+  }
+ catch( const std::runtime_error & e ) {
+  what = e.what();
+  }
+ catch( const std::exception & e ) {
+  check( false , sn + "owned: " + e.what() );
+  }
+ check( what.find( "unable to lock" ) != std::string::npos ,
+        sn + "owned, no std::runtime_error (" + what + ")" );
+ give_back( "owned" );
+
+ value( "solved again when free" );
+ check( root->lock( & owner ) , sn + "the Block is not left free" );
+ if( root->is_owned_by( & owner ) )
+  root->unlock( & owner );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 /// the Solver of BSPar-weights.txt on the Block of make_problem(), or of
 /// make_generated_problem() with \p generated; false if they cannot be
@@ -430,6 +504,8 @@ static bool battery( bool generated )
         std::to_string( v_in ) );
  check( v_in >= Opt - 1e-6 , "PrimalProximalHeur" + tag + ": value " +
         std::to_string( v_in ) + " below the optimum" );
+
+ copy_locked( s[ 4 ] , root , x , y , tag );
 
  bsc->clear();
  bsc->apply( root );
