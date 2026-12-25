@@ -13,7 +13,9 @@
  *
  * with c = ( 1 , 2 , 3 , 4 ), u = ( 1 , 1 , 1 , 1 ) and D = 3.4, whose
  * Lagrangian Dual is stopped before the optimum with the components left at
- * the last trial point [see BSPar-stop0.txt]. The Lagrangian cost
+ * the last trial point. Each case is one LagrangianDualSolver of
+ * BSPar-lagr.txt, called on a Block of its own, and is read from it
+ * (vstr_LDSl_LagrSol, intDoEasy, intMaxIter). The Lagrangian cost
  * ( c_k - y ) x_k of an optimal solution of the k-th component is
  * min{ 0 , c_k - y } u_k, y being the multiplier of the bound:
  *
@@ -30,15 +32,17 @@
  *   the master problem sees no Modification of the easy components;
  *
  * - then u_0 becomes 0.5, the coefficient of x_2 in the relaxed row 1.5, and
- *   the limit on the iterations is lifted: compute() gives the new optimal
- *   value, that of x = ( 0.5 , 1 , 1 , 0.4 ), i.e., 7.1. The new coefficient
- *   makes the constants of the linearizations be read again, which is where
- *   a trace left in the LagBFunction would show up;
+ *   the limit on the iterations is lifted [see LDCfg-go.txt]: compute()
+ *   gives the new optimal value, that of x = ( 0.5 , 1 , 1 , 0.4 ), i.e.,
+ *   7.1. The new coefficient makes the constants of the linearizations be
+ *   read again, which is where a trace left in the LagBFunction would show
+ *   up;
  *
- * - when another thread changes u_0 while get_var_solution() is solving the
- *   easy components, the next compute() gives the new optimal value: the
- *   master problem has not missed the change. A miss depends on the time of
- *   the change, hence many are made.
+ * - in the cases that go to the optimum, when another thread changes u_0
+ *   while get_var_solution() is solving the easy components, the next
+ *   compute() gives the new optimal value: the master problem has not
+ *   missed the change. A miss depends on the time of the change, hence
+ *   many are made.
  */
 
 /*--------------------------------------------------------------------------*/
@@ -134,52 +138,55 @@ static Problem make_problem( void )
  }
 
 /*--------------------------------------------------------------------------*/
-/// the BlockSolverConfig, nullptr if the file does not hold one
-/** \p lagr tells whether vstr_LDSl_LagrSol is used, \p easy is intDoEasy
- * for the first two components, the other ones being hard. */
+/// the Solver of BSPar-lagr.txt on a Block of its own, the h-th of them
+/** Each case has a Block of its own, on which only its Solver is called;
+ * \p bsc gets the BlockSolverConfig, clear()-ed, which detach() applies.
+ * Returns nullptr if the file does not hold a BlockSolverConfig, or if it
+ * has no h-th Solver. */
 
-static BlockSolverConfig * make_config( bool lagr , int easy , int iter )
+static CDASolver * attach( Problem & pb , BlockSolverConfig * & bsc ,
+			   std::size_t h )
 {
- auto bsc = dynamic_cast< BlockSolverConfig * >(
-   Configuration::deserialize( "BSPar-stop0.txt" ) );
+ bsc = dynamic_cast< BlockSolverConfig * >(
+   Configuration::deserialize( "BSPar-lagr.txt" ) );
  if( ! bsc ) {
-  std::cout << "BSPar-stop0.txt does not hold a BlockSolverConfig"
+  std::cout << "BSPar-lagr.txt does not hold a BlockSolverConfig"
 	    << std::endl;
   return( nullptr );
   }
 
- auto cc = bsc->get_SolverConfigs().front();
- cc->set_par( "intMaxIter" , iter );
- if( lagr )
-  cc->set_par( "vstr_LDSl_LagrSol" ,
-	       std::vector< std::string >{ "AbstractBlock" } );
- if( easy ) {
-  cc->set_par( "intDoEasy" , easy );
-  cc->set_par( "vintNoEasy" , std::vector< int >{ 2 , 3 } );
-  cc->set_par( "vstr_LDSl_Cfg" ,
-	       std::vector< std::string >{ "GetInnerVarSolConfig.txt" } );
-  cc->set_par( "int_InnerS_WVarSCfg" , 0 );
-  cc->set_par( "intEverykIt" , 1 );
-  }
+ pb = make_problem();
+ bsc->apply( pb.root );
+ bsc->clear();
+ const auto & slvs = pb.root->get_registered_solvers();
+ if( h >= slvs.size() )
+  return( nullptr );
+ return( static_cast< CDASolver * >( *std::next( slvs.begin() , h ) ) );
+ }
 
- return( bsc );
+/*--------------------------------------------------------------------------*/
+/// the Solver of attach() given back, and the Block deleted
+
+static void detach( Problem & pb , BlockSolverConfig * bsc )
+{
+ if( ! bsc )
+  return;
+ bsc->apply( pb.root );
+ delete bsc;
+ delete pb.root;
  }
 
 /*--------------------------------------------------------------------------*/
 /// solves the problem and checks the solution, returns the failures
 
-static int check( bool lagr , int easy , int iter )
+static int check( CDASolver * solver , Problem & pb )
 {
- auto bsc = make_config( lagr , easy , iter );
- if( ! bsc )
-  return( 1 );
-
- auto pb = make_problem();
- bsc->apply( pb.root );
- bsc->clear();  // kept, clear()-ed, for the final cleanup
-
- auto solver =
-   static_cast< CDASolver * >( pb.root->get_registered_solvers().front() );
+ // the case is read from the Solver [see BSPar-lagr.txt]
+ const bool lagr = ! solver->get_vstr_par(
+	       solver->vstr_par_str2idx( "vstr_LDSl_LagrSol" ) ).empty();
+ const int easy =
+   solver->get_int_par( solver->int_par_str2idx( "intDoEasy" ) );
+ const int iter = solver->get_int_par( Solver::intMaxIter );
  int failures = 0;
  auto fail = [ & ]( const std::string & what ) {
   std::cout << ( lagr ? "Lagrangian" : "convexified" ) << ", intDoEasy "
@@ -218,14 +225,6 @@ static int check( bool lagr , int easy , int iter )
  if( iter == 3 )
   check_duals();
 
- // a Solver that may have several solutions is always asked for the optimal
- // one again, as Gurobi is by default; after 5 iterations it may not, and
- // only those of the components last solved elsewhere have to be
- if( iter == 5 )
-  for( auto cap : pb.caps )
-   for( auto s : cap->get_Block()->get_registered_solvers() )
-    s->set_par( Solver::intMaxSol , 1 );
-
  spy.get_Modification_list().clear();
  solver->get_var_solution();
  if( master ) {
@@ -263,34 +262,30 @@ static int check( bool lagr , int easy , int iter )
  pb.caps[ 0 ]->set_rhs( 0.5 );
  static_cast< LinearFunction * >( pb.demand->get_function() )
    ->modify_coefficient( 2 , 1.5 );
- solver->set_par( solver->int_par_str2idx( "intMaxIter" ) , 1000 );
+ auto go = dynamic_cast< ComputeConfig * >(
+   Configuration::deserialize( "LDCfg-go.txt" ) );
+ if( ! go ) {
+  fail( "LDCfg-go.txt does not hold a ComputeConfig" );
+  return( failures );
+  }
+ solver->set_ComputeConfig( go );
+ delete go;
  if( solver->compute() != Solver::kOK )
   fail( "the second compute() did not end with kOK" );
  if( std::abs( solver->get_lb() - 7.1 ) > 1e-5 )
   fail( "the value is " + std::to_string( solver->get_lb() ) +
 	" and not 7.1 after the changes" );
 
- bsc->apply( pb.root );
- delete bsc;
- delete pb.root;
  return( failures );
  }
 
 /*--------------------------------------------------------------------------*/
 /// changes u_0 in another thread during get_var_solution()
 
-static int check_change( int easy )
+static int check_change( CDASolver * solver , Problem & pb )
 {
- auto bsc = make_config( true , easy , 1000 );
- if( ! bsc )
-  return( 1 );
-
- auto pb = make_problem();
- bsc->apply( pb.root );
- bsc->clear();  // kept, clear()-ed, for the final cleanup
-
- auto solver =
-   static_cast< CDASolver * >( pb.root->get_registered_solvers().front() );
+ const int easy =
+   solver->get_int_par( solver->int_par_str2idx( "intDoEasy" ) );
  solver->compute();
 
  int failures = 0;
@@ -324,9 +319,6 @@ static int check_change( int easy )
   std::cout << "intDoEasy " << easy << ": " << failures
 	    << " changes made during get_var_solution() are lost" << std::endl;
 
- bsc->apply( pb.root );
- delete bsc;
- delete pb.root;
  return( failures );
  }
 
@@ -342,13 +334,25 @@ int main( void )
   return( 77 );
   }
 
- int failures = check( false , 0 , 3 );
- for( int iter : { 3 , 5 } )
-  for( int easy : { 0 , 7 , 23 } )
-   failures += check( true , easy , iter );
- for( int easy : { 7 , 23 } )
-  failures += check_change( easy );
-
+ // the Solver stopped at an iteration limit are checked on the solution,
+ // those that go to the optimum on the changes of another thread
+ int failures = 0;
+ for( std::size_t h = 0 ; ; ++h ) {
+  Problem pb;
+  BlockSolverConfig * bsc = nullptr;
+  auto solver = attach( pb , bsc , h );
+  if( ! solver ) {
+   if( ! bsc )
+    return( 1 );
+   detach( pb , bsc );
+   break;
+   }
+  if( solver->get_int_par( Solver::intMaxIter ) < 1000 )
+   failures += check( solver , pb );
+  else
+   failures += check_change( solver , pb );
+  detach( pb , bsc );
+  }
  if( failures )
   std::cout << failures << " checks failed" << std::endl;
  else

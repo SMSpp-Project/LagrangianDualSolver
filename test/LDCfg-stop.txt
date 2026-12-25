@@ -2,9 +2,9 @@
 # - - - - - - - - - - - - - - - LDCfg-stop.txt  - - - - - - - - - - - - - - -
 #
 # The ComputeConfig of the LagrangianDualSolver of test_stop_cut.cpp [see
-# BSPar-stop.txt and BSPar-stop0.txt]: that of LDCfg-sol.txt, whose
-# BundleSolver stops after 4 iterations and evaluates the components last
-# at the multipliers it returns.
+# BSPar-stop.txt and BSPar-stop0.txt], on which LDCfg-lagr.txt is based:
+# that of LDCfg-sol.txt, whose BundleSolver stops after 4 iterations and
+# evaluates the components last at the multipliers it returns.
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

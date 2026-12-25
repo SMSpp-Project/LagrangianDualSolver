@@ -1,0 +1,62 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - -  LDCfg-lagr-easy.txt  - - - - - - - - - - - - -
+#
+# The ComputeConfig of the LagrangianDualSolver of
+# test_lagrangian_solution.cpp with easy components [see BSPar-lagr.txt]:
+# that of LDCfg-lagr.txt with the first two components easy, the inner
+# BundleSolver writing their duals [see GetInnerVarSolConfig.txt], and
+# every sub-Block given the solution of its Lagrangian subproblem.
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+*LDCfg-lagr.txt +
+
+1  # f_diff == 1 ==> only the parameters listed below are changed
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intDoEasy            7  # easy, with the duals of rows and columns
+int_InnerS_WVarSCfg  0  # the first Configuration of vstr_LDSl_Cfg
+intEverykIt          1  # the event handler is called at each iteration
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+1  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+vintNoEasy
+2  # number of elements
+2
+3
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+2  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+vstr_LDSl_Cfg
+1  # number of elements
+GetInnerVarSolConfig.txt
+vstr_LDSl_LagrSol
+1  # number of elements
+AbstractBlock
+
+# pointer to the "extra" Configuration
+* # [none]
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - -  END LDCfg-lagr-easy.txt  - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
