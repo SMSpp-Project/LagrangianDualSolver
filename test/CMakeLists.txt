@@ -201,8 +201,9 @@ endif ()
 # ----- component_lock_test ------------------------------------------------- #
 # get_var_solution() and get_dual_solution() wait while another thread owns
 # the Block, since the father of the components is changed only with the
-# Block owned; it reads BSPar-sol.txt and the files it names from the
-# working directory, and it is skipped without Gurobi
+# Block owned, and compute() throws when a component that it has unlocked
+# for the inner Solver cannot be locked again; it reads BSPar-sol.txt and the
+# files it names from the working directory, and it is skipped without Gurobi
 if (TARGET SMS++::BundleSolver)
     add_executable(component_lock_test test_component_lock.cpp)
     target_link_libraries(component_lock_test PRIVATE
@@ -212,6 +213,22 @@ if (TARGET SMS++::BundleSolver)
              COMMAND component_lock_test
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     set_tests_properties(component_lock_test PROPERTIES SKIP_RETURN_CODE 77)
+endif ()
+
+# ----- copy_weights_test --------------------------------------------------- #
+# the copies of the components (int_LDSlv_iBCopy) and of the Block of the
+# primal recovery (strRecoveryBCfg) have the weights of the sub-Block at any
+# depth; it reads BSPar-weights.txt and the files it names from the working
+# directory, and it is skipped without Gurobi
+if (TARGET SMS++::BundleSolver)
+    add_executable(copy_weights_test test_copy_weights.cpp)
+    target_link_libraries(copy_weights_test PRIVATE
+                          SMS++::LagrangianDualSolver
+                          SMS++::BundleSolver)
+    add_test(NAME copy_weights_test
+             COMMAND copy_weights_test
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(copy_weights_test PROPERTIES SKIP_RETURN_CODE 77)
 endif ()
 
 # ----- the label of this module's tests ------------------------------------ #

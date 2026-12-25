@@ -1401,7 +1401,7 @@ void PrimalProximalHeur::process_outstanding_Modification( void )
 
  Lst_sp_Mod mods;
  {
-  ModLock lck( f_mod_lock );
+  FlagLock lck( f_mod_lock );
   mods.splice( mods.end() , v_mod );
   }
 
@@ -1468,7 +1468,7 @@ void PrimalProximalHeur::process_outstanding_Modification( void )
    }
   }
  catch( ... ) {
-  ModLock lck( f_mod_lock );
+  FlagLock lck( f_mod_lock );
   v_mod.splice( v_mod.begin() , mods );
   throw;
   }
@@ -1813,6 +1813,38 @@ bool PrimalProximalHeur::recover_primal( double & cost )
  }  // end( PrimalProximalHeur::recover_primal )
 
 /*--------------------------------------------------------------------------*/
+// takes the father away from the LagBFunction holding the sub-Block for its
+// lifetime: the proximal term is written over the Lagrangian costs, which
+// the Solver of f_Block have not seen [see LagBFunction::add_Modification()],
+// and is gone before compute() returns, so its Modification are for the
+// LagBFunction only. Forwarded to f_Block, they would add to the costs of
+// its Solver the difference from costs these never had
+
+namespace {
+
+class ProximalUnseen {
+ public:
+  ProximalUnseen( const std::vector< LagBFunction * > & lbfs ,
+		  Block * father , bool on )
+   : f_lbfs( on ? lbfs : std::vector< LagBFunction * >() ) ,
+     f_father( father ) {
+   for( auto lbf : f_lbfs )
+    lbf->set_f_Block( nullptr );
+   }
+  ~ProximalUnseen() {
+   for( auto lbf : f_lbfs )
+    lbf->set_f_Block( f_father );
+   }
+  ProximalUnseen( const ProximalUnseen & ) = delete;
+  ProximalUnseen & operator=( const ProximalUnseen & ) = delete;
+ private:
+  std::vector< LagBFunction * > f_lbfs;
+  Block * f_father;
+ };
+
+}  // end( anonymous namespace )
+
+/*--------------------------------------------------------------------------*/
 
 bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
 					   const char * stage , double & cost ,
@@ -1830,43 +1862,48 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
    delete recovery;
   };
 
- Index index = 0;
+ // the true costs, written over the proximal term, are for the LagBFunction
+ // only, as the term itself [see ProximalUnseen]
+ {
+  ProximalUnseen unseen( v_LBF , f_Block , ! iBCopy );
+  Index index = 0;
 
- for( const auto & sbi : f_Block->get_nested_Blocks() ) {
-  const auto chnl = sbi->open_channel();
-  const auto mp = Observer::make_par( eModBlck , chnl );
-  auto fobj = static_cast< Function * >(
-                  static_cast< p_FRO >( sbi->get_objective()
-                                        )->get_function() );
+  for( const auto & sbi : f_Block->get_nested_Blocks() ) {
+   const auto chnl = sbi->open_channel();
+   const auto mp = Observer::make_par( eModBlck , chnl );
+   auto fobj = static_cast< Function * >(
+                   static_cast< p_FRO >( sbi->get_objective()
+                                         )->get_function() );
 
-  if( ! is_linear[ index ] ) {
-   auto qf = static_cast< p_DQF >( fobj );
-   for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar ) {
-    const auto idx_in_obj = fobj->is_active(
-                              idx_to_var_sbi1[ index ][ ivar ].second );
-    const auto c1 = idx_to_var_sbi1[ index ][ ivar ].first;
-    const auto c2 = idx_to_var_sbi2[ index ][ ivar ].first;
-    if( qf->get_num_active_var() > idx_in_obj )
+   if( ! is_linear[ index ] ) {
+    auto qf = static_cast< p_DQF >( fobj );
+    for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar ) {
+     const auto idx_in_obj = fobj->is_active(
+                               idx_to_var_sbi1[ index ][ ivar ].second );
+     const auto c1 = idx_to_var_sbi1[ index ][ ivar ].first;
+     const auto c2 = idx_to_var_sbi2[ index ][ ivar ].first;
+     if( qf->get_num_active_var() > idx_in_obj )
      #ifdef BIN_VARS
-      qf->modify_linear_coefficient( idx_in_obj , c1 , mp );
+       qf->modify_linear_coefficient( idx_in_obj , c1 , mp );
      #else
-      qf->modify_term( idx_in_obj , c1 , c2 , mp );
+       qf->modify_term( idx_in_obj , c1 , c2 , mp );
      #endif
+     }
     }
-   }
-  else {
-   auto lf = static_cast< p_LF >( fobj );
-   for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar ) {
-    const auto idx_in_obj = fobj->is_active(
-                              idx_to_var_sbi1[ index ][ ivar ].second );
-    const auto c1 = idx_to_var_sbi1[ index ][ ivar ].first;
-    if( lf->get_num_active_var() > idx_in_obj )
-     lf->modify_coefficient( idx_in_obj , c1 , mp );
+   else {
+    auto lf = static_cast< p_LF >( fobj );
+    for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar ) {
+     const auto idx_in_obj = fobj->is_active(
+                               idx_to_var_sbi1[ index ][ ivar ].second );
+     const auto c1 = idx_to_var_sbi1[ index ][ ivar ].first;
+     if( lf->get_num_active_var() > idx_in_obj )
+      lf->modify_coefficient( idx_in_obj , c1 , mp );
+     }
     }
-   }
 
-  sbi->close_channel( chnl );
-  ++index;
+   sbi->close_channel( chnl );
+   ++index;
+  }
  }
 
  // with no time left to the heuristic the stage is not run, and it fails
@@ -1908,6 +1945,23 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
    }
   bc->apply( copy );
   delete bc;
+
+  // the copy is the same problem, the weights of f_Block and of its
+  // sub-Block at any depth comprised, which get_R3_Block() does not carry
+  copy->set_objective_weight( f_Block->get_objective_weight() , eNoMod );
+  copy->set_constraints_weight( f_Block->get_constraints_weight() ,
+                                eNoMod );
+  try {
+   copy_weights( f_Block , copy );
+   }
+  catch( std::exception & e ) {
+   LOG_VERB( 1 )
+    *f_log << "  recover_primal[ " << stage << " ]: " << e.what()
+	   << std::endl;
+   delete copy;
+   done_with();
+   return( false );
+   }
 
   copy->generate_abstract_variables();
   const auto from = static_col_variables( f_Block );
@@ -2344,38 +2398,6 @@ bool PrimalProximalHeur::add_solution( void )
  return( true );
 
  }  // end( PrimalProximalHeur::add_solution )
-
-/*--------------------------------------------------------------------------*/
-// takes the father away from the LagBFunction holding the sub-Block for its
-// lifetime: the proximal term is written over the Lagrangian costs, which
-// the Solver of f_Block have not seen [see LagBFunction::add_Modification()],
-// and is gone before compute() returns, so its Modification are for the
-// LagBFunction only. Forwarded to f_Block, they would add to the costs of
-// its Solver the difference from costs these never had
-
-namespace {
-
-class ProximalUnseen {
- public:
-  ProximalUnseen( const std::vector< LagBFunction * > & lbfs ,
-		  Block * father , bool on )
-   : f_lbfs( on ? lbfs : std::vector< LagBFunction * >() ) ,
-     f_father( father ) {
-   for( auto lbf : f_lbfs )
-    lbf->set_f_Block( nullptr );
-   }
-  ~ProximalUnseen() {
-   for( auto lbf : f_lbfs )
-    lbf->set_f_Block( f_father );
-   }
-  ProximalUnseen( const ProximalUnseen & ) = delete;
-  ProximalUnseen & operator=( const ProximalUnseen & ) = delete;
- private:
-  std::vector< LagBFunction * > f_lbfs;
-  Block * f_father;
- };
-
-}  // end( anonymous namespace )
 
 /*--------------------------------------------------------------------------*/
 
