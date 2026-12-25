@@ -237,7 +237,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `get_true_solution()` when writing the solution throws (by the
   `BlockLock` of SMS++); the last two no longer give back the lock of an
   owner that owns the `Block` already, and throw `std::runtime_error` when
-  it cannot be locked
+  it cannot be locked; they lock it with the identity of the `Solver` [see
+  `Solver::id()`], and `delta_cutoff_test` checks both cases
 
 - The components that `LagrangianDualSolver` unlocks for its inner
   `Solver` while it keeps `f_Block` locked are checked when they are locked
