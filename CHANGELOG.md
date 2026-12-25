@@ -260,6 +260,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the copy of a sub-`Block` that `LagrangianDualSolver` makes with
+  `int_LDSlv_iBCopy`, and the copy of the `Block` on which
+  `PrimalProximalHeur` solves the restricted problems of the primal
+  recovery with `strRecoveryBCfg`, are given by `copy_weights()` the
+  weights of the `Objective` and the constraints weights of all the
+  sub-`Block`, at any depth, and not only those of the copied `Block`
+  (which `PrimalProximalHeur` did not give either): `get_R3_Block()` does
+  not carry them, and the copy was a problem in which every sub-`Block`
+  counted once; `copy_weights_test` checks both with weights other than 1
+  below the copied `Block`
+
 - `LagrangianDualSolver::compute()` holds its mutex by a
   `std::unique_lock< Solver >` taken before the components are held and
   unlocked, so that they are locked again and released under it, while

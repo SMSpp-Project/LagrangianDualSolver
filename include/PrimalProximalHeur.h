@@ -319,9 +319,11 @@ class PrimalProximalHeur : public LagrangianDualSolver
    * solved on a copy of the Block [see Block::get_R3_Block()] that this
    * BlockConfig configures, e.g., with the rows that the formulation the
    * Lagrangian Dual uses leaves out of the abstract representation, the
-   * fixings of the Block being carried over to the copy and its solution
-   * mapped back [see Block::map_back_solution()]; a Block that gives no
-   * copy, or a copy of different shape, leaves the problem unsolved. */
+   * fixings of the Block being carried over to the copy, as are the
+   * weights of the Block and of its sub-Block at any depth [see
+   * LagrangianDualSolver::copy_weights()], and its solution mapped back [see
+   * Block::map_back_solution()]; a Block that gives no copy, or a copy of
+   * different shape, leaves the problem unsolved. */
 
   strImproveBSC ,
   ///< filename of the BlockSolverConfig of the improvement of the incumbent

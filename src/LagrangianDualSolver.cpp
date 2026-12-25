@@ -307,10 +307,17 @@ void LagrangianDualSolver::set_Block( Block * block )
 			     std::to_string( i ) + " has no R3 Block, "
 			     "int_LDSlv_iBCopy cannot be used" ) );
    // which is the same problem, the weight of its Objective and its
-   // constraints weight comprised
+   // constraints weight comprised, and those of its sub-Block at any depth
    csbi->set_objective_weight( sb[ i ]->get_objective_weight() , eNoMod );
    csbi->set_constraints_weight( sb[ i ]->get_constraints_weight() ,
                                  eNoMod );
+   try {
+    copy_weights( sb[ i ] , csbi );
+    }
+   catch( ... ) {
+    delete csbi;
+    throw;
+    }
    }
   else         // evicting the sub-Block
    csbi = sb[ i ];  // use the original sub-Block; note that its father

@@ -140,7 +140,9 @@ namespace SMSpp_di_unipi_it
  * between (B) and its (B_i), the parameter int_LDSlv_iBCopy allows one to
  * instruct LagrangianDualSolver to build instead a copy (B'_i) of (B_i) and
  * insert (B'_i) into the LagBFunction, with an UpdateSolver forwarding all
- * Modification from (B_i) to (B'_i). However
+ * Modification from (B_i) to (B'_i); (B'_i) is given the weights of (B_i)
+ * and of its sub-Block at any depth [see copy_weights()], which
+ * get_R3_Block() does not carry. However
  *
  *     THIS REQUIRES get_R3_Block( nullptr ) AND map_back_solution() TO
  *     WORK FOR ALL (B_i)
@@ -2645,6 +2647,56 @@ FRowConstraint * constraint_with_index( Index i ) {
 
  double constraints_weight( const Variable * var ,
                             const Block * cblock ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// the weights of the sub-Block of \p from given to those of \p copy
+ /** Gives each sub-Block of \p copy, at any depth, the weight of the
+  * Objective and the constraints weight of the sub-Block of \p from in the
+  * same position [see Block::set_objective_weight() and
+  * Block::set_constraints_weight()], which get_R3_Block() does not carry and
+  * AbstractBlock::mirror() does; the two weights, when equal, are set
+  * together [see Block::set_weight()]. No Modification is issued, since no
+  * Solver is registered to \p copy yet. If \p copy has not as many sub-Block
+  * as \p from somewhere in the tree, std::invalid_argument is thrown when a
+  * sub-Block of \p from there, or below, has a weight other than 1, which
+  * \p copy could not carry. The weights of \p from itself are not given. */
+
+ static void copy_weights( const Block * from , Block * copy ) {
+  const auto n = from->get_number_nested_Blocks();
+  if( copy->get_number_nested_Blocks() != n ) {
+   if( has_weights( from ) )
+    throw( std::invalid_argument( "LagrangianDualSolver::copy_weights: the "
+     "copy of the Block [see Block::get_R3_Block()] has not its sub-Block, "
+     "some of which have a weight other than 1" ) );
+   return;
+   }
+  for( Index i = 0 ; i < n ; ++i ) {
+   const auto f = from->get_nested_Block( i );
+   const auto c = copy->get_nested_Block( i );
+   const double wo = f->get_objective_weight();
+   const double wc = f->get_constraints_weight();
+   if( wo == wc )
+    c->set_weight( wo , eNoMod );
+   else {
+    c->set_objective_weight( wo , eNoMod );
+    c->set_constraints_weight( wc , eNoMod );
+    }
+   copy_weights( f , c );
+   }
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// whether a sub-Block of \p b, at any depth, has a weight other than 1
+
+ static bool has_weights( const Block * b ) {
+  for( Index i = 0 ; i < b->get_number_nested_Blocks() ; ++i ) {
+   const auto f = b->get_nested_Block( i );
+   if( ( f->get_objective_weight() != 1 ) ||
+       ( f->get_constraints_weight() != 1 ) || has_weights( f ) )
+    return( true );
+   }
+  return( false );
+  }
 
 /*--------------------------------------------------------------------------*/
 

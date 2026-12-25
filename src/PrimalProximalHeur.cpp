@@ -1909,6 +1909,23 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
   bc->apply( copy );
   delete bc;
 
+  // the copy is the same problem, the weights of f_Block and of its
+  // sub-Block at any depth comprised, which get_R3_Block() does not carry
+  copy->set_objective_weight( f_Block->get_objective_weight() , eNoMod );
+  copy->set_constraints_weight( f_Block->get_constraints_weight() ,
+                                eNoMod );
+  try {
+   copy_weights( f_Block , copy );
+   }
+  catch( std::exception & e ) {
+   LOG_VERB( 1 )
+    *f_log << "  recover_primal[ " << stage << " ]: " << e.what()
+	   << std::endl;
+   delete copy;
+   done_with();
+   return( false );
+   }
+
   copy->generate_abstract_variables();
   const auto from = static_col_variables( f_Block );
   const auto to = static_col_variables( copy );
