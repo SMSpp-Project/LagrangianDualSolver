@@ -20,6 +20,17 @@
  * so, the call might still be slower than the time the Block is owned, in
  * which case the check would miss it.
  *
+ * Finally, the Block is locked by the caller, who gives its identity to the
+ * Solver, so that the components are unlocked while the inner Solver runs
+ * [see LagrangianDualSolver::ComponentUnlock], and when the inner Solver
+ * stops another owner of the same thread takes a component: compute() has
+ * to throw, saying that the component cannot be locked again, rather than
+ * leave the Block with a component of someone else, whose unlock() would
+ * then throw half way. It has to say so also when the inner Solver throws
+ * (here, from the same event), the exception of the inner Solver being then
+ * nested in its own. These checks are deterministic, all of them running in
+ * one thread.
+ *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
@@ -32,6 +43,8 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <exception>
+#include <stdexcept>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -161,6 +174,86 @@ static int check( Block * root , CDASolver * solver , F get ,
  }
 
 /*--------------------------------------------------------------------------*/
+/// whether \p e, or an exception nested in it, says \p what
+
+static bool says( const std::exception & e , const std::string & what )
+{
+ if( std::string( e.what() ).find( what ) != std::string::npos )
+  return( true );
+ try {
+  std::rethrow_if_nested( e );
+  }
+ catch( const std::exception & n ) {
+  return( says( n , what ) );
+  }
+ catch( ... ) {}
+ return( false );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// compute() with the Block locked by the caller, and a component taken by
+/// another owner of the same thread when the inner Solver stops, which then
+/// throws if \p raise, returning the number of failures
+
+static int check_relock( const Problem & pb , CDASolver * solver ,
+                         bool raise )
+{
+ static const std::string Raised = "exception of the event of the test";
+
+ int caller = 0 , other = 0;  // the identities of the two owners
+ if( ! pb.root->lock( & caller ) ) {
+  std::cout << "the Block cannot be locked" << std::endl;
+  return( 1 );
+  }
+ solver->set_id( & caller );
+
+ bool taken = false;
+ const auto ev = solver->set_event_handler( Solver::eBeforeTermination ,
+                                            [ & ]() {
+  if( ! taken )
+   taken = pb.comp[ 0 ]->lock( & other );
+  if( raise )
+   throw( std::runtime_error( Raised ) );
+  return( Solver::eContinue );
+  } );
+
+ int failures = 0;
+ bool thrown = false;
+ try {
+  solver->compute();
+  }
+ catch( const std::exception & e ) {
+  thrown = true;
+  if( ( ! says( e , "unable to lock a component again" ) ) ||
+      ( raise && ( ! says( e , Raised ) ) ) ) {
+   std::cout << "compute() threw " << e.what() << std::endl;
+   ++failures;
+   }
+  }
+
+ solver->reset_event_handler( Solver::eBeforeTermination , ev );
+
+ if( ! taken ) {
+  std::cout << "the other owner could not take the component" << std::endl;
+  ++failures;
+  }
+ else {
+  if( ! thrown ) {
+   std::cout << "compute() did not say that a component was taken"
+             << std::endl;
+   ++failures;
+   }
+  // the component goes back to the caller, who can then unlock the Block
+  pb.comp[ 0 ]->unlock( & other );
+  pb.comp[ 0 ]->lock( & caller );
+  }
+
+ solver->set_id();
+ pb.root->unlock( & caller );
+ return( failures );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( void )
 {
@@ -207,6 +300,9 @@ int main( void )
             << std::endl;
   ++failures;
   }
+
+ failures += check_relock( pb , solver , false );
+ failures += check_relock( pb , solver , true );
 
  bsc->clear();
  bsc->apply( pb.root );

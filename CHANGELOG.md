@@ -255,6 +255,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `LagrangianDualSolver::compute()` holds its mutex by a
+  `std::unique_lock< Solver >` taken before the components are held and
+  unlocked, so that they are locked again and released under it, while
+  before both happened after `unlock()`, when another thread could already
+  run `compute()` and unlock them with the same identity; a component that
+  another owner of the same thread has taken while the inner Solver ran,
+  and that cannot therefore be locked again, makes `compute()`,
+  `has_var_solution()`, `get_var_solution()` and `get_dual_solution()`
+  throw `std::runtime_error` also when they are leaving by an exception of
+  the inner Solver, which is nested into it (by `std::throw_with_nested()`)
+  rather than letting the failure go unnoticed until a later `unlock()` of
+  the `Block` threw half way with its mutex taken; `component_lock_test`
+  checks it, and `get_dual_solution()` names itself, not
+  `get_var_solution()`, when the Lagrangian Dual is not formed
+
 - `LagrangianDualSolver::set_Block()` gives the lock of the `Block` back
   also when it refuses the `Block` by an exception, which left it locked
   forever, and so do `LagrangianDualRelaxationSolver::get_Solution()` and

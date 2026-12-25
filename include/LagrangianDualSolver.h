@@ -1588,7 +1588,13 @@ public:
   // solution is made of, which the inner Solver then says
   ComponentHold hold( *this );
   ComponentUnlock unlocked( *this );
-  return( InnerSolver->has_dual_solution() );
+  try {
+   return( InnerSolver->has_dual_solution() );
+   }
+  catch( ... ) {
+   unlocked.relock();  // a component it cannot lock nests the exception
+   throw;
+   }
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3064,6 +3070,18 @@ FRowConstraint * constraint_with_index( Index i ) {
 
  bool easy_component( Index b ) const;
 
+ /// get_var_solution() past the components held and unlocked
+ /** What get_var_solution() does once it has held [see ComponentHold] and
+  * unlocked [see ComponentUnlock] the components, so that it can lock them
+  * again if this throws. */
+
+ void get_var_solution_held( Configuration * solc );
+
+ /// get_dual_solution() past the components held and unlocked
+ /** As get_var_solution_held(), for get_dual_solution(). */
+
+ void get_dual_solution_held( Configuration * solc );
+
  /// unlocks the components that f_Block, locked by this Solver, has locked
  /** A component stays among the sub-Block of its father while it is held,
   * hence locking f_Block locks it too. If f_Block stays locked by this
@@ -3071,13 +3089,27 @@ FRowConstraint * constraint_with_index( Index i ) {
   * compute() had locked it and given its own id to this Solver, the
   * LagBFunction of a component, which locks it with its own id, could not:
   * the components locked by this Solver are unlocked for the lifetime of the
-  * object, and locked again after, since unlocking f_Block unlocks them.
+  * object, and locked again by relock(), or by the destructor if relock()
+  * has not been called, since unlocking f_Block unlocks them.
   *
-  * A component that cannot be locked again (because some other entity has
-  * taken it meanwhile, which f_Block, still locked, does not prevent) would
-  * make the unlock() of f_Block throw later on; hence the destructor
-  * throws std::runtime_error at once, unless an exception is already
-  * leaving the scope of the object, in which case that one is let go. */
+  * A component that cannot be locked again, because some other entity of
+  * the same thread has taken it meanwhile (which f_Block, still locked, does
+  * not prevent), would make the unlock() of f_Block throw later on, half
+  * way, with the mutex of f_Block still taken. Hence relock() throws
+  * std::runtime_error at once; called while an exception is handled, i.e.,
+  * in a catch block, it throws it by std::throw_with_nested(), so that the
+  * exception being handled is nested into it rather than lost. The
+  * destructor cannot throw while an exception is leaving the scope of the
+  * object, and the users of the class therefore call relock() in a catch
+  * block before letting an exception go [see compute() and
+  * get_var_solution()].
+  *
+  * A component taken meanwhile by an entity of another thread is waited
+  * for, as Block::lock() does: this cannot deadlock under the rule of
+  * Block::lock(), by which that entity, owning the component, never tries
+  * to own f_Block, which includes it. The object is only used under the
+  * mutex of this Solver, the lock and the unlock of a Block by the same
+  * owner from two threads at once being not allowed [see Block::lock()]. */
 
  class ComponentUnlock {
   public:
@@ -3091,14 +3123,31 @@ FRowConstraint * constraint_with_index( Index i ) {
       }
     }
    }
-  ~ComponentUnlock() noexcept( false ) {
+
+  /// locks again the components unlocked, throwing if one cannot be
+  void relock( void ) {
    bool failed = false;
    for( auto c : f_unlocked )
     if( ! c->lock( f_lds.f_id ) )
      failed = true;
-   if( failed && ( std::uncaught_exceptions() <= f_exceptions ) )
-    throw( std::runtime_error( "LagrangianDualSolver: unable to lock a "
-			       "component again" ) );
+   f_unlocked.clear();
+   if( ! failed )
+    return;
+   const std::runtime_error e( "LagrangianDualSolver: unable to lock a "
+			       "component again" );
+   if( std::current_exception() )
+    std::throw_with_nested( e );
+   throw( e );
+   }
+
+  ~ComponentUnlock() noexcept( false ) {
+   if( f_unlocked.empty() )
+    return;
+   if( std::uncaught_exceptions() <= f_exceptions )
+    relock();
+   else  // locked again all the same, but nothing can be thrown here
+    for( auto c : f_unlocked )
+     c->lock( f_lds.f_id );
    }
   ComponentUnlock( const ComponentUnlock & ) = delete;
   ComponentUnlock & operator=( const ComponentUnlock & ) = delete;

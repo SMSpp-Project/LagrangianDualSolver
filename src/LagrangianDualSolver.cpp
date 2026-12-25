@@ -1273,11 +1273,13 @@ void LagrangianDualSolver::apply_inner_ComputeConfig( void )
 
 int LagrangianDualSolver::compute( bool changedvars )
 {
- lock();  // lock the mutex
+ // the mutex is taken before, and given back after, all the objects below,
+ // so that what their destructors do (locking the components again and
+ // releasing them) is under it as well [see ComponentUnlock]
+ std::unique_lock< Solver > guard( *this );
 
  bool owned = f_Block->is_owned_by( f_id );
  if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) ) {
-  unlock();
   throw( std::runtime_error(
                        "LagrangianDualSolver: unable to lock the Block" ) );
   }
@@ -1296,7 +1298,6 @@ int LagrangianDualSolver::compute( bool changedvars )
  catch( ... ) {
   if( ! owned )
    f_Block->unlock( f_id );
-  unlock();
   throw;
   }
 
@@ -1350,7 +1351,7 @@ int LagrangianDualSolver::compute( bool changedvars )
     record_inner_Solvers( before );
     }
    catch( ... ) {}  // the first exception is the one that tells what failed
-  unlock();
+  unlocked.relock();  // a component it cannot lock nests the exception
   throw;
   }
 
@@ -1393,8 +1394,6 @@ int LagrangianDualSolver::compute( bool changedvars )
   f_pool_purged_log = purged;
   }
 
- unlock();  // unlock the mutex
-
  return( res );
 
  }  // end( LagrangianDualSolver::compute )
@@ -1411,7 +1410,20 @@ void LagrangianDualSolver::get_var_solution( Configuration * solc )
 
  ComponentHold hold( *this );
  ComponentUnlock unlocked( *this );
+ try {
+  get_var_solution_held( solc );
+  }
+ catch( ... ) {
+  unlocked.relock();  // a component it cannot lock nests the exception
+  throw;
+  }
 
+ }  // end( LagrangianDualSolver::get_var_solution )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::get_var_solution_held( Configuration * solc )
+{
  // pick up the proper Configuration for get_dual_solution(), if any
  Configuration * dcfg = nullptr;
  if( ( WDualSCfg >= 0 ) && ( WDualSCfg < int( v_Cfg.size() ) ) )
@@ -1508,7 +1520,7 @@ void LagrangianDualSolver::get_var_solution( Configuration * solc )
    for( Index i = 0 ; i < f_nsb ; ++i )
     getsoli( i );
  
- }  // end( LagrangianDualSolver::get_var_solution )
+ }  // end( LagrangianDualSolver::get_var_solution_held )
 
 /*--------------------------------------------------------------------------*/
 
@@ -1541,11 +1553,24 @@ void LagrangianDualSolver::get_dual_solution( Configuration * solc )
 {
  if( ! LagrDual )
   throw( std::logic_error(
-    "LagrangianDualSolver::get_var_solution: Lagrangian Dual not formed" ) );
+    "LagrangianDualSolver::get_dual_solution: Lagrangian Dual not formed" ) );
 
  ComponentHold hold( *this );
  ComponentUnlock unlocked( *this );
+ try {
+  get_dual_solution_held( solc );
+  }
+ catch( ... ) {
+  unlocked.relock();  // a component it cannot lock nests the exception
+  throw;
+  }
 
+ }  // end( LagrangianDualSolver::get_dual_solution )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::get_dual_solution_held( Configuration * solc )
+{
  // pick up the proper Configuration for get_var_solution(), if any
  Configuration * cfg = nullptr;
  if( ( WVarSCfg >= 0 ) && ( WVarSCfg < int( v_Cfg.size() ) ) )
@@ -1764,7 +1789,7 @@ void LagrangianDualSolver::get_dual_solution( Configuration * solc )
 
  write_relaxed_duals();
 
- }  // end( LagrangianDualSolver::get_dual_solution )
+ }  // end( LagrangianDualSolver::get_dual_solution_held )
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------- PROTECTED METHODS -----------------------------*/

@@ -183,8 +183,9 @@ endif ()
 # ----- component_lock_test ------------------------------------------------- #
 # get_var_solution() and get_dual_solution() wait while another thread owns
 # the Block, since the father of the components is changed only with the
-# Block owned; it reads BSPar-sol.txt and the files it names from the
-# working directory, and it is skipped without Gurobi
+# Block owned, and compute() throws when a component that it has unlocked
+# for the inner Solver cannot be locked again; it reads BSPar-sol.txt and the
+# files it names from the working directory, and it is skipped without Gurobi
 if (TARGET SMS++::BundleSolver)
     add_executable(component_lock_test test_component_lock.cpp)
     target_link_libraries(component_lock_test PRIVATE
