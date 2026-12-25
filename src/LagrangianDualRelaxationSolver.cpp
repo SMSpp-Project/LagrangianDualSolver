@@ -470,9 +470,12 @@ void LagrangianDualRelaxationSolver::add_Modification( sp_Mod & mod )
  // bounds recorded so far unusable [see intDeltaCutOff], also while that
  // is 0, so that the records made before survive no change of the region
  // when it is 1 again; one issued by another thread while this Solver
- // changes the Block is from outside as well; the changes of a
- // GroupModification are those of its parts
- if( ! own_window( this ) ) {
+ // changes the Block is from outside as well, and so is a
+ // GroupModification, which the thread that closes its channel delivers
+ // also with the Modification that other threads have issued into it; the
+ // changes of a GroupModification are those of its parts
+ if( ( ! own_window( this ) ) ||
+     dynamic_cast< const GroupModification * >( mod.get() ) ) {
   std::function< bool( const Modification & ) > region =
    [ & ]( const Modification & m ) -> bool {
    if( auto g = dynamic_cast< const GroupModification * >( & m ) ) {

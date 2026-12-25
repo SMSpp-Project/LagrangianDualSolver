@@ -413,7 +413,8 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
   *   Modification::may_grow_region()] to have reached the Solver since the
   *   start of the solve (also while intDeltaCutOff is 0), save those that
   *   its own compute(), apply() and branch() issue on the thread that runs
-  *   them; otherwise, and with 0, the node is solved. */
+  *   them, not through a channel; otherwise, and with 0, the node is
+  *   solved. */
 
  enum int_par_type_LDRS {
   intApplyStrategy = intLastPPHPar ,  ///< where the branching is applied
@@ -606,7 +607,9 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
   * that one received while it is 0 still counts when it is 1 again, unless
   * the compute(), apply() or branch() of this Solver issues it, on the
   * thread that runs them (one that another thread issues meanwhile does
-  * count); then it is handled as PrimalProximalHeur does. */
+  * count, and so does a GroupModification, which the thread that closes
+  * its channel delivers whoever has issued what it holds); then it is
+  * handled as PrimalProximalHeur does. */
 
  void add_Modification( sp_Mod & mod ) override;
 

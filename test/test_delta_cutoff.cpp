@@ -39,6 +39,10 @@
  *   branching, a change of the region issued by another thread while the
  *   Solver changes the Block itself: the node is fenced by neither Solver;
  *
+ * - as the previous case, but x_0 (x_1) is unfixed by another thread into
+ *   a channel of the Block, which the Solver closes in its apply(): the
+ *   node is fenced by neither Solver;
+ *
  * - as the third case, for the first Solver only, but x_0 (x_1) is
  *   unfixed while its intDeltaCutOff is 0, and it is 1 again before the
  *   node is solved again: the node is not fenced.
@@ -373,6 +377,59 @@ static void test_foreign( bool max , std::size_t k )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a LagrangianChange that is no branching and that closes a channel of the
+/// Block when the Solver applies it [see HeldChange]
+
+class ClosingChange : public LagrangianChange {
+ public:
+ ClosingChange( Block * block , Block::ChnlName chnl )
+  : LagrangianChange( AbstractChange::eChgSense , { 0 } , {} ) ,
+    f_block( block ) , f_chnl( chnl ) {}
+
+ Change * apply( Block * , bool = false , ModParam = eNoBlck ,
+		 ModParam = eNoBlck ) override {
+  f_block->close_channel( f_chnl );
+  return( nullptr );
+  }
+
+ private:
+ Block * f_block;
+ Block::ChnlName f_chnl;
+ };
+
+/*--------------------------------------------------------------------------*/
+/// as test_region(), but x_0 (x_1) is unfixed by another thread into a
+/// channel of the Block that the Solver closes in its apply()
+
+static void test_channel( bool max , std::size_t k )
+{
+ const auto what = name( "channel" , max , k );
+ Run r;
+ start( r , max );
+ auto x = r.x[ max ? 1 : 0 ];
+ x->set_value( 0 );
+ x->is_fixed( true );
+ first_solve( r , k , max ? 1 : 2 , what );
+
+ const auto chnl = r.root->open_channel();
+ std::thread other( [ & ]( void ) {
+  x->is_fixed( false , Observer::make_par( eModBlck , chnl ) );
+  } );
+ other.join();
+ ClosingChange close( r.root , chnl );
+ r.solver[ k ]->apply( & close , false );
+
+ const int status = solve( r , k , 1.5 );
+ const double b = bound( r , k );
+ check( ( status != Solver::kCutOff ) && usable( status ) &&
+	near( b , max ? 2 : 1 , 1e-5 ) ,
+	what + ": the node is fenced or the bound is wrong, status " +
+	std::to_string( status ) + ", bound " + std::to_string( b ) );
+
+ finish( r );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// as test_region(), but x_0 (x_1) is unfixed while intDeltaCutOff of the
 /// first Solver is 0, set back to 1 before the node is solved again
 
@@ -493,6 +550,7 @@ int main( void )
     test_cost( max , k );
     test_region( max , k );
     test_foreign( max , k );
+    test_channel( max , k );
     }
    test_toggle( max );
    }

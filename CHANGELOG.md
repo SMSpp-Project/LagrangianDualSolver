@@ -271,6 +271,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `LagrangianDualRelaxationSolver` counts a `GroupModification` that may
+  change the region also when it is delivered within its `compute()`,
+  `apply()` or `branch()`, since the thread that closes the channel
+  delivers with it the `Modification` that other threads have issued into
+  the channel, so that a node could be fenced by a bound of a region that
+  is no longer there; `delta_cutoff_test` unfixes a variable from another
+  thread into a channel that the `Solver` closes in its `apply()`
+
 - the copy of the `Block` on which `PrimalProximalHeur` solves the
   restricted problems of the primal recovery and of the RINS
   (`strRecoveryBCfg`) is made with the `Block` `read_lock()`-ed with the
