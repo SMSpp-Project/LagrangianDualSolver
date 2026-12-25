@@ -129,6 +129,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the protected type `LagrangianDualSolver::ModLock` is gone: the active
+  locks on the queue of the `Modification`, also those of
+  `PrimalProximalHeur`, are taken by the `FlagLock` of SMS++, which does the
+  same
+
 - the comments say that with `int_LDSlv_iBCopy` a change of a sub-`Block`
   reaches its copy only through its `map_forward_Modification()`, which
   maps the physical `Modification` and not the abstract ones, so that a

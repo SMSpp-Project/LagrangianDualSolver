@@ -1401,7 +1401,7 @@ void PrimalProximalHeur::process_outstanding_Modification( void )
 
  Lst_sp_Mod mods;
  {
-  ModLock lck( f_mod_lock );
+  FlagLock lck( f_mod_lock );
   mods.splice( mods.end() , v_mod );
   }
 
@@ -1468,7 +1468,7 @@ void PrimalProximalHeur::process_outstanding_Modification( void )
    }
   }
  catch( ... ) {
-  ModLock lck( f_mod_lock );
+  FlagLock lck( f_mod_lock );
   v_mod.splice( v_mod.begin() , mods );
   throw;
   }

@@ -2282,27 +2282,6 @@ public:
 /*--------------------------------------------------------------------------*/
 /*--------------------------- PROTECTED TYPES ------------------------------*/
 /*--------------------------------------------------------------------------*/
-/// a scoped active lock on f_mod_lock
-/** The object spins on the flag until it sets it and clears it when it is
- * destroyed, so that the flag is given back however the scope is left,
- * also by an exception (say, the std::bad_alloc of a push_back()). */
-
- class ModLock {
-  public:
-   explicit ModLock( std::atomic_flag & flag ) : f_flag( flag ) {
-    while( f_flag.test_and_set( std::memory_order_acquire ) )
-     ;
-    }
-
-   ModLock( const ModLock & ) = delete;
-   ModLock & operator=( const ModLock & ) = delete;
-
-   ~ModLock() { f_flag.clear( std::memory_order_release ); }
-
-  private:
-   std::atomic_flag & f_flag;  ///< the flag that is held
-  };
-
 /*--------------------------------------------------------------------------*/
 /** Small private "copy" of AbstractBlock, for the Block representing the
  * Lagrangian Dual that LagrangianDualSolver constructs.
