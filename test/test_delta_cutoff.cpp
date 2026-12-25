@@ -37,7 +37,11 @@
  * - as the previous case, but x_0 (x_1) is unfixed by another thread while
  *   the Solver is held in its apply() of a LagrangianChange that is no
  *   branching, a change of the region issued by another thread while the
- *   Solver changes the Block itself: the node is fenced by neither Solver.
+ *   Solver changes the Block itself: the node is fenced by neither Solver;
+ *
+ * - as the third case, for the first Solver only, but x_0 (x_1) is
+ *   unfixed while its intDeltaCutOff is 0, and it is 1 again before the
+ *   node is solved again: the node is not fenced.
  *
  * Each case is run on a minimization and on a maximization problem; the
  * value of intDeltaCutOff that each Solver reads back is checked, and so is
@@ -369,6 +373,33 @@ static void test_foreign( bool max , std::size_t k )
  }
 
 /*--------------------------------------------------------------------------*/
+/// as test_region(), but x_0 (x_1) is unfixed while intDeltaCutOff of the
+/// first Solver is 0, set back to 1 before the node is solved again
+
+static void test_toggle( bool max )
+{
+ const auto what = name( "toggle" , max , 0 );
+ Run r;
+ start( r , max );
+ auto x = r.x[ max ? 1 : 0 ];
+ x->set_value( 0 );
+ x->is_fixed( true );
+ first_solve( r , 0 , max ? 1 : 2 , what );
+
+ r.solver[ 0 ]->set_par( LDRS::intDeltaCutOff , 0 );
+ x->is_fixed( false );
+ r.solver[ 0 ]->set_par( LDRS::intDeltaCutOff , 1 );
+ const int status = solve( r , 0 , 1.5 );
+ const double b = bound( r , 0 );
+ check( ( status != Solver::kCutOff ) && usable( status ) &&
+	near( b , max ? 2 : 1 , 1e-5 ) ,
+	what + ": the node is fenced or the bound is wrong, status " +
+	std::to_string( status ) + ", bound " + std::to_string( b ) );
+
+ finish( r );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// get_Solution() after a solve leaves the Block to whoever owns it: to the
 /// Solver itself, and to another entity of this thread, which it cannot
 /// lock() and which makes it throw std::runtime_error
@@ -463,6 +494,7 @@ int main( void )
     test_region( max , k );
     test_foreign( max , k );
     }
+   test_toggle( max );
    }
   for( std::size_t k : { 0 , 1 } )
    test_lock( k );

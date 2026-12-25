@@ -458,10 +458,12 @@ void LagrangianDualRelaxationSolver::set_global_information(
 void LagrangianDualRelaxationSolver::add_Modification( sp_Mod & mod )
 {
  // one that may change the region, from outside this Solver, makes the
- // bounds recorded so far unusable [see intDeltaCutOff]; one issued by
- // another thread while this Solver changes the Block is from outside as
- // well; the changes of a GroupModification are those of its parts
- if( f_delta_cutoff && ( ! own_window( this ) ) ) {
+ // bounds recorded so far unusable [see intDeltaCutOff], also while that
+ // is 0, so that the records made before survive no change of the region
+ // when it is 1 again; one issued by another thread while this Solver
+ // changes the Block is from outside as well; the changes of a
+ // GroupModification are those of its parts
+ if( ! own_window( this ) ) {
   std::function< bool( const Modification & ) > region =
    [ & ]( const Modification & m ) -> bool {
    if( auto g = dynamic_cast< const GroupModification * >( & m ) ) {

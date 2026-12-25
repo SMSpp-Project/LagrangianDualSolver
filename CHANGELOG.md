@@ -265,6 +265,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `LagrangianDualRelaxationSolver` counts the `Modification` that may
+  change the region also while `intDeltaCutOff` is 0, so that a node
+  recorded before is not fenced, when it is 1 again, by a bound of a region
+  that has changed in between; `add_Modification()` no longer reads
+  `intDeltaCutOff`, which another thread may be setting;
+  `delta_cutoff_test` unfixes a variable while it is 0
+
 - With `intDeltaCutOff`, `LagrangianDualRelaxationSolver` counts a
   `Modification` that may change the region and that another thread issues
   while its `compute()`, `apply()` or `branch()` runs, which it ignored as

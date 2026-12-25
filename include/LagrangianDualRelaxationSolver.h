@@ -411,9 +411,9 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
   *   FRealObjective with a LinearFunction, and no Modification that may
   *   change the feasible region [see Modification::may_shrink_region() and
   *   Modification::may_grow_region()] to have reached the Solver since the
-  *   start of the solve, save those that its own compute(), apply() and
-  *   branch() issue on the thread that runs them; otherwise, and with 0,
-  *   the node is solved. */
+  *   start of the solve (also while intDeltaCutOff is 0), save those that
+  *   its own compute(), apply() and branch() issue on the thread that runs
+  *   them; otherwise, and with 0, the node is solved. */
 
  enum int_par_type_LDRS {
   intApplyStrategy = intLastPPHPar ,  ///< where the branching is applied
@@ -599,13 +599,14 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
 
 /*--------------------------------------------------------------------------*/
  /// receive a Modification, noting whether it may change the region
- /** With intDeltaCutOff, a Modification that may change the feasible region
-  * [see Modification::may_shrink_region() and
-  * Modification::may_grow_region()], or a GroupModification with one such,
-  * makes the bounds recorded so far unusable, unless the compute(), apply()
-  * or branch() of this Solver issues it, on the thread that runs them (one
-  * that another thread issues meanwhile does count); then it is handled as
-  * PrimalProximalHeur does. */
+ /** A Modification that may change the feasible region [see
+  * Modification::may_shrink_region() and Modification::may_grow_region()],
+  * or a GroupModification with one such, makes the bounds recorded so far
+  * unusable [see intDeltaCutOff], whatever the value of intDeltaCutOff, so
+  * that one received while it is 0 still counts when it is 1 again, unless
+  * the compute(), apply() or branch() of this Solver issues it, on the
+  * thread that runs them (one that another thread issues meanwhile does
+  * count); then it is handled as PrimalProximalHeur does. */
 
  void add_Modification( sp_Mod & mod ) override;
 
