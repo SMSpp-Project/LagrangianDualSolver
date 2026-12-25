@@ -139,6 +139,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PrimalProximalHeur`, are taken by the `FlagLock` of SMS++, which does the
   same
 
+- the `BoxSolver` of the conditional bound of the Lagrangian Dual (see
+  `box_bound()`) is attached to the inner `Block` of each `LagBFunction`
+  for its `compute()` only, and no longer registered and unregistered, so
+  that the `Solver` of the `LagBFunction` is not taken for a new one at each
+  `compute()` (see `Block::get_Solver_version()` in SMS++)
+
 - the comments say that with `int_LDSlv_iBCopy` a change of a sub-`Block`
   reaches its copy only through its `map_forward_Modification()`, which
   maps the physical `Modification` and not the abstract ones, so that a
