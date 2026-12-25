@@ -1,0 +1,315 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - -  BSPar-lagr.txt - - - - - - - - - - - - - - -
+#
+# The BlockSolverConfig of test_lagrangian_solution.cpp: one
+# LagrangianDualSolver per case, each called on a Block of its own. They
+# stop after 3 or 5 iterations, writing the convexified solution or that
+# of the Lagrangian subproblems [see vstr_LDSl_LagrSol], with all the
+# components hard or with the first two easy, in the master problem as they
+# are or through a copy (bit 4 of intDoEasy); the last two go to the
+# optimum, for the changes made by another thread.
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+BlockSolverConfig  # exact type of the Configuration object
+
+0  # the BlockSolverConfig is not a "differential" one
+
+9  # number of (the names of) Solver in this BlockSolverConfig
+
+# now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
+LagrangianDualSolver  # name of 1st Solver
+LagrangianDualSolver  # name of 2nd Solver
+LagrangianDualSolver  # name of 3rd Solver
+LagrangianDualSolver  # name of 4th Solver
+LagrangianDualSolver  # name of 5th Solver
+LagrangianDualSolver  # name of 6th Solver
+LagrangianDualSolver  # name of 7th Solver
+LagrangianDualSolver  # name of 8th Solver
+LagrangianDualSolver  # name of 9th Solver
+
+9  # number of ComputeConfig in this BlockSolverConfig
+
+# now all the ComputeConfig
+# 1st ComputeConfig: the convexified solution, 3 iterations
+*LDCfg-lagr.txt
+
+# 2nd ComputeConfig: the Lagrangian one, all hard
+*LDCfg-lagr.txt +
+
+1  # f_diff == 1 ==> only the parameters listed below are changed
+
+0  # number of integer parameters
+
+# now all the integer parameters
+# [none]
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+1  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+vstr_LDSl_LagrSol
+1  # number of elements
+AbstractBlock
+
+# pointer to the "extra" Configuration
+* # [none]
+
+# 3rd ComputeConfig: the Lagrangian one, two easy
+*LDCfg-lagr-easy.txt
+
+# 4th ComputeConfig: the same, the easy ones through a copy
+*LDCfg-lagr-easy.txt +
+
+1  # f_diff == 1 ==> only the parameters listed below are changed
+
+1  # number of integer parameters
+
+# now all the integer parameters
+intDoEasy  23  # bit 4: a copy in the master
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+* # [none]
+
+# 5th ComputeConfig: the Lagrangian one, all hard, 5 iterations
+*LDCfg-lagr.txt +
+
+1  # f_diff == 1 ==> only the parameters listed below are changed
+
+1  # number of integer parameters
+
+# now all the integer parameters
+intMaxIter       5                    # stops after 5 iterations
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+1  # number of string parameters
+
+# now all the string parameters
+str_LagBF_BSCfg  InnerBSCfg-sol1.txt  # one solution per sub-Block
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+1  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+vstr_LDSl_LagrSol
+1  # number of elements
+AbstractBlock
+
+# pointer to the "extra" Configuration
+* # [none]
+
+# 6th ComputeConfig: two easy, 5 iterations
+*LDCfg-lagr-easy.txt +
+
+1  # f_diff == 1 ==> only the parameters listed below are changed
+
+1  # number of integer parameters
+
+# now all the integer parameters
+intMaxIter       5                    # stops after 5 iterations
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+1  # number of string parameters
+
+# now all the string parameters
+str_LagBF_BSCfg  InnerBSCfg-sol1.txt  # one solution per sub-Block
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+* # [none]
+
+# 7th ComputeConfig: two easy through a copy, 5 iterations
+*LDCfg-lagr-easy.txt +
+
+1  # f_diff == 1 ==> only the parameters listed below are changed
+
+2  # number of integer parameters
+
+# now all the integer parameters
+intDoEasy        23                   # bit 4: a copy in the master
+intMaxIter       5                    # stops after 5 iterations
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+1  # number of string parameters
+
+# now all the string parameters
+str_LagBF_BSCfg  InnerBSCfg-sol1.txt  # one solution per sub-Block
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+* # [none]
+
+# 8th ComputeConfig: two easy, to the optimum, changed meanwhile
+*LDCfg-lagr-easy.txt +
+
+1  # f_diff == 1 ==> only the parameters listed below are changed
+
+1  # number of integer parameters
+
+# now all the integer parameters
+intMaxIter  1000  # no limit in practice
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+* # [none]
+
+# 9th ComputeConfig: the same through a copy
+*LDCfg-lagr-easy.txt +
+
+1  # f_diff == 1 ==> only the parameters listed below are changed
+
+2  # number of integer parameters
+
+# now all the integer parameters
+intDoEasy   23    # bit 4: a copy in the master
+intMaxIter  1000  # no limit in practice
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+* # [none]
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - -  END BSPar-lagr.txt - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

@@ -12,8 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `vstr_LDSl_LagrSol` of `LagrangianDualSolver`: in the sub-`Block` whose
   `classname()` it lists, `get_var_solution()` writes an optimal solution of
   their Lagrangian subproblem at the multipliers of the bound, rather than
-  that of the convexified problem; empty by default;
-  `lagrangian_solution_test` checks it
+  that of the convexified problem, which need not satisfy the relaxed
+  constraints; empty by default; `lagrangian_solution_test` checks it, with
+  one `LagrangianDualSolver` of `BSPar-lagr.txt` per case
 
 - `reweight_test` (CMake and makefile), which solves the Lagrangian Dual of
   a small linear program, changes the weights of a component, or of its

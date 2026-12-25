@@ -1063,6 +1063,11 @@ public:
   *   get_var_solution() writes, rather than the solution of the
   *   "convexified" problem, an optimal solution of the Lagrangian
   *   relaxation at the multipliers of the bound [see get_var_solution()].
+  *   The choice is by class, as for the other parameters of the
+  *   sub-Block, hence all the sub-Block of a listed class get it. Unlike
+  *   the "convexified" solution, this one need not satisfy the relaxed
+  *   constraints even when the Lagrangian Dual is solved exactly, so the
+  *   primal solution read for those sub-Block is less feasible.
   *
   * Any other parameter is one of the inner Solver, to which it is given;
   * this is the case, e.g., of the classname() of the components that a
@@ -1693,6 +1698,9 @@ public:
   * solved exactly, which gives a subgradient of the bound with respect to
   * data that multiply the component, such as its number of copies. It may
   * well violate the relaxed constraints more than the "convexified" one.
+  * To find it, the inner Solver writes the multipliers of the bound in the
+  * Variable of the Lagrangian Dual [see CDASolver::get_var_solution()],
+  * where they are left after the call, rather than the last trial point.
   *
   * The sub-Block is solved again if the last solve was elsewhere, if the
   * Solver may have moved on to other solutions (intMaxSol > 1), and at each
