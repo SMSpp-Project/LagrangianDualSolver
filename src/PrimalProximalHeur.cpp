@@ -101,6 +101,88 @@ using namespace SMSpp_di_unipi_it;
 using p_FRO = FRealObjective *;
 
 /*--------------------------------------------------------------------------*/
+/*------------------------------ LOCAL CLASSES -----------------------------*/
+/*--------------------------------------------------------------------------*/
+
+namespace {
+
+// runs f when the object is destroyed, unless release()-d: always, or only
+// when an exception leaves the scope, in which case whatever f throws is
+// swallowed, the first exception being the one that tells what failed
+
+class ScopeExit {
+ public:
+  explicit ScopeExit( std::function< void( void ) > f ,
+		      bool on_throw = false )
+   : f_f( std::move( f ) ) , f_on_throw( on_throw ) {}
+  ~ScopeExit() noexcept( false ) {
+   if( ! f_f )
+    return;
+   if( std::uncaught_exceptions() > f_exceptions )
+    try {
+     f_f();
+     }
+    catch( ... ) {}
+   else
+    if( ! f_on_throw )
+     f_f();
+   }
+  void release( void ) { f_f = nullptr; }
+  ScopeExit( const ScopeExit & ) = delete;
+  ScopeExit & operator=( const ScopeExit & ) = delete;
+ private:
+  std::function< void( void ) > f_f;
+  bool f_on_throw;
+  int f_exceptions = std::uncaught_exceptions();  ///< those leaving already
+ };
+
+// the fixings of the Variable changed by fix() and free(), all with eNoMod,
+// given back by back() or by the destructor: those fixed are freed, and
+// those freed are fixed again at the value they had
+
+class FixingsBack {
+ public:
+  FixingsBack( void ) = default;
+  ~FixingsBack() {
+   try {
+    back();
+    }
+   catch( ... ) {}
+   }
+  void fix( ColVariable * var , double value ) {
+   f_fixed.reserve( f_fixed.size() + 1 );  // no throw past the fixing
+   var->set_value( value );
+   var->is_fixed( true , eNoMod );
+   f_fixed.push_back( var );
+   }
+  void free( ColVariable * var ) {
+   f_freed.reserve( f_freed.size() + 1 );
+   f_freed.emplace_back( var , var->get_value() );
+   var->is_fixed( false , eNoMod );
+   }
+  void back( void ) {
+   for( auto var : f_fixed )
+    var->is_fixed( false , eNoMod );
+   f_fixed.clear();
+   for( auto & [ var , value ] : f_freed ) {
+    var->set_value( value );
+    var->is_fixed( true , eNoMod );
+    }
+   f_freed.clear();
+   }
+  const std::vector< ColVariable * > & fixed( void ) const {
+   return( f_fixed );
+   }
+  FixingsBack( const FixingsBack & ) = delete;
+  FixingsBack & operator=( const FixingsBack & ) = delete;
+ private:
+  std::vector< ColVariable * > f_fixed;
+  std::vector< std::pair< ColVariable * , double > > f_freed;
+ };
+
+}  // end( anonymous namespace )
+
+/*--------------------------------------------------------------------------*/
 /*----------------------------- STATIC MEMBERS -----------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -502,20 +584,20 @@ static std::string give_mip_start( MILPSolver * milp , Block * block ,
  std::unique_ptr< Solution > cur( current_solution( block ) );
 
  // a Variable fixed (by the primal recovery) cannot take another value, so
- // those are freed for the time of the reading and fixed again after
- std::vector< ColVariable * > fixed;
+ // those are freed for the time of the reading and fixed again after, also
+ // if anything throws, when the values the Variable had are back as well
+ FixingsBack fixings;
  std::function< void( Block * ) > unfix = [ & ]( Block * b ) {
   for( const auto & group : b->get_static_variable_groups() )
    if( group )
     group->for_each_as< ColVariable >( [ & ]( ColVariable & var ) {
-      if( var.is_fixed() ) {
-       fixed.push_back( & var );
-       var.is_fixed( false , eNoMod );
-       }
+      if( var.is_fixed() )
+       fixings.free( & var );
       } );
   for( auto nb : b->get_nested_Blocks() )
    unfix( nb );
   };
+ ScopeExit values( [ & ]() { cur->write( block ); } , true );
  unfix( block );
 
  best->write( block );
@@ -537,9 +619,9 @@ static std::string give_mip_start( MILPSolver * milp , Block * block ,
   };
  scan( block );
 
+ values.release();
  cur->write( block );   // the values the Variable had are back
- for( auto var : fixed )
-  var->is_fixed( true , eNoMod );
+ fixings.back();
 
  if( idx.empty() )
   return( "no Variable of the Block is in its model" );
@@ -562,19 +644,13 @@ static std::string give_mip_start( MILPSolver * milp , Block * block ,
 
 static void write_where_free( Block * block , Solution * sol )
 {
- std::vector< std::pair< ColVariable * , double > > fixed;
+ FixingsBack fixings;  // fixed again also if the writing throws
  for( auto var : static_col_variables( block ) )
-  if( var->is_fixed() ) {
-   fixed.emplace_back( var , var->get_value() );
-   var->is_fixed( false , eNoMod );
-   }
+  if( var->is_fixed() )
+   fixings.free( var );
 
  sol->write( block );
-
- for( auto & [ var , val ] : fixed ) {
-  var->set_value( val );
-  var->is_fixed( true , eNoMod );
-  }
+ fixings.back();
  }
 
 /*--------------------------------------------------------------------------*/
@@ -597,11 +673,17 @@ int PrimalProximalHeur::compute( bool changedvars )
  // from, if the relaxed Constraint tie copies of a decision
  if( NumStatVar == 0 ) {
   const double inner_time = InnerSolver->get_dbl_par( dblMaxTime );
-  if( MaxTime < Inf< double >() )
-   InnerSolver->set_par( dblMaxTime ,
-                         std::min( inner_time , MaxTime - f_reserve ) );
-  const auto res = LagrangianDualSolver::compute( changedvars );
-  InnerSolver->set_par( dblMaxTime , inner_time );
+  int res;
+  {
+   // the inner Solver gets back its time limit, also if anything throws
+   ScopeExit back( [ & ]() {
+    InnerSolver->set_par( dblMaxTime , inner_time );
+    } );
+   if( MaxTime < Inf< double >() )
+    InnerSolver->set_par( dblMaxTime ,
+                          std::min( inner_time , MaxTime - f_reserve ) );
+   res = LagrangianDualSolver::compute( changedvars );
+   }
   f_reserve = 0;  // what is left is for the consensus recovery
   // the only solve is the unpenalized one, whose status is the one of the
   // Lagrangian Dual of the original objective [see
@@ -625,7 +707,9 @@ int PrimalProximalHeur::compute( bool changedvars )
   return( res );
   }
 
- lock();  // lock the Solver mutex
+ // the mutex is given back however compute() is left, an exception
+ // included, after the objects below have given back what they changed
+ std::unique_lock< Solver > guard( *this );
  f_status = kUnEval;  // the bounds are not yet those of a proof
 
  ++f_pph_calls;
@@ -729,26 +813,14 @@ int PrimalProximalHeur::compute( bool changedvars )
 
  // process pending Modification before solving - - - - - - - - - - - - - - -
 
- // the Block and the Solver mutex are given back if anything throws
- const bool owned = f_Block->is_owned_by( f_id );
- if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) ) {
-  unlock();
-  throw( std::runtime_error(
-   "PrimalProximalHeur::compute: unable to lock the Block" ) );
-  }
-
- try {
+ // the Block is given back also if anything throws
+ {
+  BlockLock lck( f_Block , f_id );
+  if( ! lck )
+   throw( std::runtime_error(
+		     "PrimalProximalHeur::compute: unable to lock the Block" ) );
   process_outstanding_Modification();
   }
- catch( ... ) {
-  if( ! owned )
-   f_Block->unlock( f_id );
-  unlock();
-  throw;
-  }
-
- if( ! owned )
-  f_Block->unlock( f_id );
 
  // sized after the Modification, which may change the binary Variable
  std::vector< double > sol( NumStatVar );
@@ -790,9 +862,9 @@ int PrimalProximalHeur::compute( bool changedvars )
    *f_log << "PrimalProximalHeur::compute: solving the relaxation"
           << std::endl;
 
-  auto warmstart = new_warm_start_solver();
+  std::unique_ptr< CDASolver > warmstart( new_warm_start_solver() );
   warmstart->set_Block( f_Block );
-  const bool ran = give_time_left( warmstart );
+  const bool ran = give_time_left( warmstart.get() );
   if( ran )
    warmstart->compute( changedvars );
 
@@ -807,7 +879,7 @@ int PrimalProximalHeur::compute( bool changedvars )
   if( ran && warmstart->has_var_solution() )
    warmstart->get_var_solution();
 
-  delete warmstart;
+  warmstart.reset();
 
   // re-sync the Lagrangian multipliers with the just-computed duals: the
   // Lambda Variables of the Lagrangian Dual Block were initialised from the
@@ -849,6 +921,20 @@ int PrimalProximalHeur::compute( bool changedvars )
  // and its time limit, which each iteration caps by what is left to the
  // heuristic
  const double inner_time = InnerSolver->get_dbl_par( dblMaxTime );
+
+ // what an exception leaves behind is undone: the proximal term is taken
+ // off the inner objectives (which, if the inner Block is not an R3B-copy,
+ // get back the original ones) and the inner Solver gets back its cutoffs
+ // and time limit; on the way out with no exception, all this is done below
+ ScopeExit undo( [ & ]() {
+  remove_penalty_terms();
+  if( ! iBCopy )
+   for( auto lbf : v_LBF )
+    lbf->cleanup_inner_objective();
+  InnerSolver->set_par( dblUpCutOff , up_cutoff );
+  InnerSolver->set_par( dblLwCutOff , lw_cutoff );
+  InnerSolver->set_par( dblMaxTime , inner_time );
+  } , true );
 
  // main loop - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -913,8 +999,18 @@ int PrimalProximalHeur::compute( bool changedvars )
 
   Index index_event = 0;
 
-  if( penalized )
-   LagrangianDualSolver::set_event_handler(
+  // the handler refers to this iteration, and it is removed at its end,
+  // however the iteration is left
+  ThinComputeInterface::EventID event = 0;
+  ScopeExit unhook( [ & ]() {
+   LagrangianDualSolver::reset_event_handler(
+				    ThinComputeInterface::eEverykIteration ,
+				    event );
+   } );
+  if( ! penalized )
+   unhook.release();
+  else
+   event = LagrangianDualSolver::set_event_handler(
     ThinComputeInterface::eEverykIteration ,
     [ this , &sol , &index_event , &record_feasible , &is_integer_solution ]
     () {
@@ -1251,6 +1347,7 @@ int PrimalProximalHeur::compute( bool changedvars )
  if( ! iBCopy )
   for( auto lbf : v_LBF )
    lbf->cleanup_inner_objective();
+ undo.release();
 
  // since the inner Solver solves the dual of the original Block, swap
  // unbounded and infeasible return codes back to the original sense
@@ -1259,7 +1356,6 @@ int PrimalProximalHeur::compute( bool changedvars )
   LOG_VERB( 2 )
    *f_log << "PrimalProximalHeur::compute: INFEASIBLE, iters = "
           << ( iters - 1 ) << std::endl;
-  unlock();
   return( res );
   }
  if( res == kInfeasible ) {
@@ -1267,7 +1363,6 @@ int PrimalProximalHeur::compute( bool changedvars )
   LOG_VERB( 2 )
    *f_log << "PrimalProximalHeur::compute: UNBOUNDED, iters = "
           << ( iters - 1 ) << std::endl;
-  unlock();
   return( res );
   }
 
@@ -1277,7 +1372,6 @@ int PrimalProximalHeur::compute( bool changedvars )
   LOG_VERB( 2 )
    *f_log << "PrimalProximalHeur::compute: CUTOFF, iters = "
           << ( iters - 1 ) << std::endl;
-  unlock();
   return( res );
   }
 
@@ -1359,7 +1453,7 @@ int PrimalProximalHeur::compute( bool changedvars )
 
  changed_penalties = false;
 
- unlock();  // unlock the Solver mutex
+ guard.unlock();  // unlock the Solver mutex
 
  // an error of the inner Solver is an error of the heuristic; otherwise
  // what is returned says whether the solution found is as accurate as it
@@ -1752,16 +1846,15 @@ bool PrimalProximalHeur::recover_primal( double & cost )
  // fixing invisible to the Solver attached to f_Block, and it is undone
  // below before anyone else can compute(); a binary that is fixed already
  // (by the instance, or by a Branch-and-Bound) keeps its value, and stays
- // fixed afterwards
+ // fixed afterwards; the fixings are undone also if anything throws
  std::vector< char > was_fixed;
+ FixingsBack fixings;
  for( const auto & sbd : idx_to_var_sbi1 )
   for( const auto & dv : sbd ) {
    const auto pv = dv.second;
    was_fixed.push_back( pv->is_fixed() );
-   if( pv->is_fixed() )
-    continue;
-   pv->set_value( std::round( pv->get_value() ) );
-   pv->is_fixed( true , eNoMod );
+   if( ! pv->is_fixed() )
+    fixings.fix( pv , std::round( pv->get_value() ) );
    }
 
  // solve the restricted problem with the recovery Solver, which sees the
@@ -1796,13 +1889,7 @@ bool PrimalProximalHeur::recover_primal( double & cost )
   }
 
  // un-fix the proximal binaries that were not fixed before
- {
-  Index k = 0;
-  for( const auto & sbd : idx_to_var_sbi1 )
-   for( const auto & dv : sbd )
-    if( ! was_fixed[ k++ ] )
-     dv.second->is_fixed( false , eNoMod );
-  }
+ fixings.back();
 
  if( ! ok )
   // last resort: nothing fixed, i.e. the original problem within the
@@ -1853,16 +1940,21 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
 					   const std::string & bcfg , int start ,
 					   bool mip_start , Solver * kept )
 {
- auto recovery = kept ? kept : new_aux_solver( bsc );
+ // the copy of f_Block, if any, outlives the recovery Solver, which is
+ // deleted when it is not a kept one; however this method is left, a kept
+ // Solver is given back its own time limit, and it is not left on a copy
+ std::unique_ptr< Block > copy;
+ std::unique_ptr< Solver > own( kept ? nullptr : new_aux_solver( bsc ) );
+ const auto recovery = kept ? kept : own.get();
  const double own_time = recovery->get_dbl_par( dblMaxTime );
-
- // a kept Solver is given back its own time limit, and it is not deleted
- auto done_with = [ & ]() {
-  if( kept )
-   kept->set_par( dblMaxTime , own_time );
-  else
-   delete recovery;
-  };
+ Block * blk = f_Block;
+ ScopeExit done_with( [ & ]() {
+  if( ! kept )
+   return;
+  if( blk != f_Block )
+   kept->set_Block( nullptr );
+  kept->set_par( dblMaxTime , own_time );
+  } );
 
  // the true costs, written over the proximal term, are for the LagBFunction
  // only, as the term itself [see ProximalUnseen]
@@ -1912,7 +2004,6 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
  if( ! give_time_left( recovery ) ) {
   LOG_VERB( 2 )
    *f_log << "  recover_primal[ " << stage << " ]: out of time" << std::endl;
-  done_with();
   return( false );
   }
 
@@ -1920,42 +2011,34 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
  // configures, made now that the components have their true costs, to
  // which the fixings of f_Block (of the branching, which the copy of a
  // component may also carry, and of the caller) are given by position
- Block * blk = f_Block;
  if( ! bcfg.empty() ) {
   // f_Block is read from here to the fixings given to the copy, which
   // another Solver could be writing: it is read_lock()-ed, unless f_id owns
   // it already (compute() only holds it while processing the Modification)
   BlockLock lck( f_Block , f_id , true );
-  if( ! lck ) {
-   done_with();
+  if( ! lck )
    throw( std::runtime_error( "PrimalProximalHeur::solve_restricted: "
 			      "unable to lock the Block to copy it" ) );
-   }
-  Block * copy = nullptr;
   try {
-   copy = f_Block->get_R3_Block();
+   copy.reset( f_Block->get_R3_Block() );
    }
   catch( std::exception & e ) {
    LOG_VERB( 1 )
     *f_log << "  recover_primal[ " << stage << " ]: no copy of the Block ("
 	   << e.what() << ")" << std::endl;
    }
-  if( ( ! copy ) || ( copy == f_Block ) ) {
-   done_with();
+  if( copy.get() == f_Block )
+   copy.release();
+  if( ! copy )
    return( false );
-   }
 
-  auto c = Configuration::deserialize( bcfg );
-  auto bc = dynamic_cast< BlockConfig * >( c );
-  if( ! bc ) {
-   delete c;
-   delete copy;
-   done_with();
+  std::unique_ptr< Configuration > c( Configuration::deserialize( bcfg ) );
+  auto bc = dynamic_cast< BlockConfig * >( c.get() );
+  if( ! bc )
    throw( std::invalid_argument( "PrimalProximalHeur::solve_restricted: " +
 				 bcfg + " is not a BlockConfig" ) );
-   }
-  bc->apply( copy );
-  delete bc;
+  bc->apply( copy.get() );
+  c.reset();
 
   // the copy is the same problem, the weights of f_Block and of its
   // sub-Block at any depth comprised, which get_R3_Block() does not carry;
@@ -1966,26 +2049,22 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
                                 eNoMod );
   copy->generate_abstract_variables();
   try {
-   copy_weights( f_Block , copy );
+   copy_weights( f_Block , copy.get() );
    }
   catch( std::exception & e ) {
    LOG_VERB( 1 )
     *f_log << "  recover_primal[ " << stage << " ]: " << e.what()
 	   << std::endl;
-   delete copy;
-   done_with();
    return( false );
    }
 
   const auto from = static_col_variables( f_Block );
-  const auto to = static_col_variables( copy );
+  const auto to = static_col_variables( copy.get() );
   if( from.size() != to.size() ) {
    LOG_VERB( 1 )
     *f_log << "  recover_primal[ " << stage << " ]: the copy has "
 	   << to.size() << " Variable, the Block " << from.size()
 	   << std::endl;
-   delete copy;
-   done_with();
    return( false );
    }
   for( Index i = 0 ; i < from.size() ; ++i )
@@ -1995,7 +2074,7 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
     }
 
   lck.unlock();
-  blk = copy;
+  blk = copy.get();
   }
 
  recovery->set_Block( blk );
@@ -2023,6 +2102,10 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
   held.reset( current_solution( f_Block ) );
   write_where_free( f_Block , best );
   }
+ ScopeExit restore( [ & ]() {
+  if( held )
+   write_where_free( f_Block , held.get() );
+  } , true );
 
  const auto rec_t0 = std::chrono::steady_clock::now();
  const auto rc = recovery->compute( true );
@@ -2058,12 +2141,6 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
    *f_log << "infeasible" << std::endl;
   }
 
- // a kept Solver is not left on a copy that is about to be deleted
- if( kept && ( blk != f_Block ) )
-  kept->set_Block( nullptr );
- done_with();
- if( blk != f_Block )
-  delete blk;
  return( ok );
  }  // end( PrimalProximalHeur::solve_restricted )
 
@@ -2086,18 +2163,18 @@ bool PrimalProximalHeur::rins_recovery( double & cost )
  std::vector< double > inc( NumStatVar );
  {
   std::unique_ptr< Solution > held( current_solution( f_Block ) );
+  ScopeExit back( [ & ]() { write_where_free( f_Block , held.get() ); } );
   write_where_free( f_Block , f_incumbent );
   Index k = 0;
   for( const auto & sbd : idx_to_var_sbi1 )
    for( const auto & dv : sbd )
     inc[ k++ ] = std::round( dv.second->get_value() );
-  write_where_free( f_Block , held.get() );
   }
 
  // the binaries that agree are fixed to their value in the incumbent;
  // eNoMod keeps the fixing invisible to the Solver attached to f_Block, and
- // it is undone before returning
- std::vector< ColVariable * > fixed;
+ // it is undone before returning, also if anything throws
+ FixingsBack fixings;
  Index k = 0;
  Index nfree = 0;
  for( const auto & sbd : idx_to_var_sbi1 )
@@ -2110,9 +2187,7 @@ bool PrimalProximalHeur::rins_recovery( double & cost )
     ++nfree;
     continue;
     }
-   pv->set_value( inc[ h ] );
-   pv->is_fixed( true , eNoMod );
-   fixed.push_back( pv );
+   fixings.fix( pv , inc[ h ] );
    }
 
  LOG_VERB( 2 )
@@ -2123,9 +2198,7 @@ bool PrimalProximalHeur::rins_recovery( double & cost )
  if( nfree > 0 )
   ok = solve_restricted( RINSBSC , "RINS" , cost , RecBCfg , 0 , true );
 
- for( auto v : fixed )
-  v->is_fixed( false , eNoMod );
-
+ fixings.back();
  return( ok );
 
  }  // end( PrimalProximalHeur::rins_recovery )
@@ -2262,7 +2335,8 @@ bool PrimalProximalHeur::consensus_recovery( double & cost )
  for( const auto & vp : parent )
   groups[ find( vp.first ) ].push_back( vp.first );
 
- std::vector< std::pair< ColVariable * , bool > > fixed;
+ // the fixings are undone also if anything throws
+ FixingsBack fixings;
  for( const auto & g : groups ) {
   double mean = 0;
   bool integer = false;
@@ -2278,11 +2352,11 @@ bool PrimalProximalHeur::consensus_recovery( double & cost )
    mean = std::round( mean );
   if( already )
    mean = already->get_value();
-  for( auto v : g.second ) {
-   fixed.emplace_back( v , v->is_fixed() );
-   v->set_value( mean );
-   v->is_fixed( true , eNoMod );
-   }
+  for( auto v : g.second )
+   if( v->is_fixed() )
+    v->set_value( mean );
+   else
+    fixings.fix( v , mean );
   }
 
  // the components are independent now: each is solved alone, by the
@@ -2341,9 +2415,7 @@ bool PrimalProximalHeur::consensus_recovery( double & cost )
  for( auto & th : pool )
   th.join();
 
- for( auto & [ v , was ] : fixed )
-  if( ! was )
-   v->is_fixed( false , eNoMod );
+ fixings.back();
 
  if( error )
   std::rethrow_exception( error );

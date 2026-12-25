@@ -39,7 +39,12 @@
  * identity is lent to the Solver is solved and stays owned, one owned by
  * another entity of the same thread makes compute() throw
  * std::runtime_error and is left to that entity, and once free it is
- * solved again and left free.
+ * solved again and left free. Then the BlockConfig of its copy is made a
+ * file that is not one, so that compute() throws in the middle of the
+ * heuristic: the exception has to leave the Solver unlocked (another thread
+ * takes its mutex), the x_k not fixed, the cost of the x_k in the Objective
+ * of the components 0 (the proximal term taken off) and the Block free, and
+ * once the BlockConfig is given back the Solver has to solve it again.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -51,6 +56,7 @@
 /*--------------------------------------------------------------------------*/
 
 #include <cmath>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -435,6 +441,69 @@ static void copy_locked( Solver * s , Block * root ,
  }
 
 /*--------------------------------------------------------------------------*/
+/// the PrimalProximalHeur \p s of copy_locked(), whose compute() throws in
+/// the middle of the heuristic, on what it leaves behind
+
+static void throw_midway( Solver * s , Block * root ,
+                          const std::vector< ColVariable * > & x ,
+                          const std::vector< ColVariable * > & y ,
+                          const std::string & tag )
+{
+ const std::string sn = "PrimalProximalHeur, copy" + tag + ", exception: ";
+ s->set_par( s->str_par_str2idx( "strRecoveryBCfg" ) ,
+	     std::string( "PPHCfg-sol.txt" ) );
+ std::string what;
+ try {
+  s->compute();
+  }
+ catch( const std::invalid_argument & e ) {
+  what = e.what();
+  }
+ catch( const std::exception & e ) {
+  check( false , sn + e.what() );
+  }
+ check( what.find( "is not a BlockConfig" ) != std::string::npos ,
+        sn + "no std::invalid_argument (" + what + ")" );
+
+ auto other = std::async( std::launch::async , [ s ]() {
+  if( ! s->try_lock() )
+   return( false );
+  s->unlock();
+  return( true );
+  } );
+ check( other.get() , sn + "the Solver is left locked" );
+
+ for( std::size_t k = 0 ; k < x.size() ; ++k ) {
+  check( ! x[ k ]->is_fixed() , sn + "x" + std::to_string( k ) +
+         " is left fixed" );
+  auto of = static_cast< FRealObjective * >(
+                         root->get_nested_Block( k )->get_objective() );
+  auto lf = static_cast< LinearFunction * >( of->get_function() );
+  for( const auto & [ var , coef ] : lf->get_v_var() )
+   check( ( var != x[ k ] ) || ( coef == 0 ) , sn + "x" +
+          std::to_string( k ) + " is left the cost " +
+          std::to_string( coef ) );
+  }
+
+ static int owner = 0;
+ check( root->lock( & owner ) , sn + "the Block is not left free" );
+ if( root->is_owned_by( & owner ) )
+  root->unlock( & owner );
+
+ s->set_par( s->str_par_str2idx( "strRecoveryBCfg" ) ,
+	     std::string( "RecBCfg.txt" ) );
+ std::vector< double > sol;
+ try {
+  const double v = run( s , x , y , sn + "solved again" , sol );
+  check( v >= Opt - 1e-6 , sn + "solved again: value " +
+         std::to_string( v ) + " below the optimum" );
+  }
+ catch( const std::exception & e ) {
+  check( false , sn + "solved again: " + e.what() );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
 
 /// the Solver of BSPar-weights.txt on the Block of make_problem(), or of
 /// make_generated_problem() with \p generated; false if they cannot be
@@ -506,6 +575,7 @@ static bool battery( bool generated )
         std::to_string( v_in ) + " below the optimum" );
 
  copy_locked( s[ 4 ] , root , x , y , tag );
+ throw_midway( s[ 4 ] , root , x , y , tag );
 
  bsc->clear();
  bsc->apply( root );

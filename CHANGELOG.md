@@ -271,6 +271,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- an exception crossing `PrimalProximalHeur::compute()` leaves the
+  `Solver` unlocked, the binaries fixed by the primal recovery, by the RINS
+  and by the consensus recovery free again, the `Variable` written with a
+  starting point (or a MIP start) with their values back, the proximal term
+  off the inner objectives (which, with `int_LDSlv_iBCopy` 0, get back the
+  original ones), the inner `Solver` with its cutoffs and time limit back,
+  and the auxiliary `Solver` and the copy of the `Block` deleted: before,
+  it left the mutex taken and all of this half done;
+  `copy_weights_test` makes `compute()` throw midway, through a
+  `strRecoveryBCfg` that is not a `BlockConfig`, and checks what is left
+
+- `PrimalProximalHeur::compute()` removes, at the end of each penalized
+  iteration, the event handler it gives the inner `Solver` for it, which
+  referred to the variables of that iteration: the handlers piled up, one
+  per penalized iteration, and those of the past iterations and calls were
+  still called with references to variables no longer there
+
 - `LagrangianDualRelaxationSolver` counts a `GroupModification` that may
   change the region also when it is delivered within its `compute()`,
   `apply()` or `branch()`, since the thread that closes the channel

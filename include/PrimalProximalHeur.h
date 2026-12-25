@@ -597,6 +597,18 @@ class PrimalProximalHeur : public LagrangianDualSolver
  *  @{ */
 
  /// run the primal-proximal heuristic on the registered Block
+ /** An exception crossing compute() (say, of the inner Solver, of a
+  * recovery Solver or of a BlockConfig that cannot be read) leaves this
+  * Solver unlocked, and what the heuristic changes for its own use undone:
+  * the binary Variable fixed by the primal recovery and by the RINS are
+  * free again (eNoMod, as they were fixed), the Variable written with a
+  * starting point have back their values, the proximal term is taken off
+  * the inner objectives (which, if the sub-Block are not copied, get back
+  * their original ones), the inner Solver has back its cutoffs and time
+  * limit and none of the event handlers that compute() gives it, and the
+  * auxiliary Solver and copies of the Block are deleted. The values the
+  * heuristic writes in the Variable of the Block as its points are not
+  * given back, as they are not on a normal return either. */
 
  int compute( bool changedvars = true ) override;
 
