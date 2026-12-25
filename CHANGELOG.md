@@ -306,6 +306,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cannot create all of those that `intMaxThread` asks for
   (`std::system_error`); before, the process ended in `std::terminate()`
 
+- `PrimalProximalHeur::solve_restricted()`, which writes the true costs
+  over the proximal term in the `Objective` of each component before the
+  restricted problem of a primal recovery (RINS, the improvement, the stages
+  of `strRecoveryBSC`), does so without the father of the `LagBFunction`, as
+  `add_penalty_terms()` and `remove_penalty_terms()` do: forwarded to the
+  `Block`, these `Modification` reached the other `LagrangianDualSolver`
+  attached to it, which from then on did not see the changes that followed
+  (say, of the capacities of a `GeneralizedAssignmentBlock`) and solved the
+  old problem
+
 - `PrimalProximalHeur::process_outstanding_Modification()` takes the queue
   of the `Modification` under `f_mod_lock` and gives it back before
   processing it: `initialize()` with `intPenConstrBins` adds `Variable` to
