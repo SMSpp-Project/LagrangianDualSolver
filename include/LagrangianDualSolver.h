@@ -503,8 +503,10 @@ public:
   * relaxation w.r.t. the leaves: a dual inside a dual with this off, and a
   * single dual with all the multipliers of all the levels, and one master
   * instead of many, with this on. Which of the two is faster is a matter of
-  * the instance, hence the parameter. Default 0, i.e., the children are the
-  * components. */
+  * the instance, hence the parameter. The Solver derived from this one
+  * (PrimalProximalHeur, LagrangianDualRelaxationSolver) work on the
+  * components as well, i.e., their Variable are those of the leaves.
+  * Default 0, i.e., the children are the components. */
 
  intPoolLog ,  ///< whether the log reports what the global pools did
  /**< If nonzero (default 0) and a log is set [see set_log()], at the end
@@ -2612,6 +2614,18 @@ FRowConstraint * constraint_with_index( Index i ) {
  * Lagrangian Dual. */
 
  double relaxed_constant( void ) const;
+
+/*--------------------------------------------------------------------------*/
+/** The weight by which the Objective of the component v_component[ i ]
+ * enters that of f_Block: its own weight times v_component_w[ i ], the
+ * weight of the Block above it. While the components are held the former
+ * already comprises the latter [see weigh_components()], unless they are
+ * copied, in which case the copies are weighted and the originals not. */
+
+ double component_weight( Index i ) const {
+  const double w = v_component[ i ]->get_objective_weight();
+  return( ( ( ! iBCopy ) && f_held ) ? w : w * v_component_w[ i ] );
+  }
 
 /*--------------------------------------------------------------------------*/
 /** The type of a relaxed FRowConstraint, as its Lagrangian multiplier and

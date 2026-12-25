@@ -170,7 +170,9 @@ void PrimalProximalHeur::initialize( void )
  NumStatVar = 0;
  f_PenConstr = false;
 
- const auto n_sub = f_Block->get_number_nested_Blocks();
+ // the components of the decomposition [see intRecursive], which hold all
+ // the Variable, the Block whose constraints are relaxed having none
+ const auto n_sub = f_nsb;
  pos_id_sbi.resize( n_sub );
  idx_to_var_sbi1.resize( n_sub );
  idx_to_var_sbi2.resize( n_sub );
@@ -186,7 +188,7 @@ void PrimalProximalHeur::initialize( void )
  is_linear.resize( n_sub );
 
  Index index = 0;
- for( const auto & sbi : f_Block->get_nested_Blocks() ) {
+ for( const auto & sbi : v_component ) {
   // identify the kind (linear / quadratic) of the inner objective Function
   // and cache a copy of it for later evaluation via get_funct_value(); see
   // the C05Function hierarchy in C05Function.h for the actual taxonomy
@@ -206,8 +208,9 @@ void PrimalProximalHeur::initialize( void )
   // are part of its cost as well; a Function cannot be copy-constructed, so
   // the copies are default-constructed first and then assigned
   // each with the weight of its Objective, the product of the weights
-  // [see Block::set_objective_weight()] from the sub-Block down to its Block
-  W_sbi[ index ] = sbi->get_objective_weight();
+  // [see Block::set_objective_weight()] from the component down to its
+  // Block, the component's own comprising that of the Block above it
+  W_sbi[ index ] = component_weight( index );
   std::vector< p_LF > nested_lf;
   std::vector< p_DQF > nested_qf;
   Obj_nested[ index ].clear();
@@ -705,7 +708,7 @@ int PrimalProximalHeur::compute( bool changedvars )
  // the feasibility check in the main loop and in the event handler.
 
  auto is_integer_solution = [ this ]() -> bool {
-  const auto n_sub = f_Block->get_number_nested_Blocks();
+  const auto n_sub = f_nsb;
   for( Index index = 0 ; index < n_sub ; ++index )
    for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar ) {
     const auto si = idx_to_var_sbi1[ index ][ ivar ].second->get_value();
@@ -866,7 +869,7 @@ int PrimalProximalHeur::compute( bool changedvars )
   // read the current sub-Block Variable values: they are the proximal
   // center of this iteration
   {
-   const auto n_sub = f_Block->get_number_nested_Blocks();
+   const auto n_sub = f_nsb;
    Index kvar = 0;
    for( Index index = 0 ; index < n_sub ; ++index )
     for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar ) {
@@ -923,7 +926,7 @@ int PrimalProximalHeur::compute( bool changedvars )
      add_penalty_terms();
 
      // refresh sol[] with the latest sub-Block Variable values
-     const auto n_sub = f_Block->get_number_nested_Blocks();
+     const auto n_sub = f_nsb;
      Index kvar = 0;
      for( Index index = 0 ; index < n_sub ; ++index )
       for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar ) {
@@ -1009,7 +1012,7 @@ int PrimalProximalHeur::compute( bool changedvars )
 
   // read back the current sub-Block Variable values - - - - - - - - - - - -
   {
-   const auto n_sub = f_Block->get_number_nested_Blocks();
+   const auto n_sub = f_nsb;
    Index kvar = 0;
    for( Index index = 0 ; index < n_sub ; ++index )
     for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar ) {
@@ -1162,8 +1165,7 @@ int PrimalProximalHeur::compute( bool changedvars )
      // candidate below must not erase its original fractional coordinates,
      // including when that rounded candidate fails physical feasibility.
      Index k = 0;
-     for( Index index = 0 ; index < f_Block->get_number_nested_Blocks() ;
-          ++index )
+     for( Index index = 0 ; index < f_nsb ; ++index )
       for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar )
        v_LagrConvSol[ k++ ] =
         idx_to_var_sbi1[ index ][ ivar ].second->get_value();
@@ -1181,7 +1183,7 @@ int PrimalProximalHeur::compute( bool changedvars )
     // fixed at their rounded values, is passed to the primal recovery [see
     // strRecoveryBSC], which completes the continuous ones
     if( conv && is_integer_solution() ) {
-     const auto n_sub = f_Block->get_number_nested_Blocks();
+     const auto n_sub = f_nsb;
      for( Index index = 0 ; index < n_sub ; ++index )
       for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar ) {
        const auto var = idx_to_var_sbi1[ index ][ ivar ].second;
@@ -1199,7 +1201,7 @@ int PrimalProximalHeur::compute( bool changedvars )
 	 is_recovered_feasible( rec_cost ) )
       record_feasible( rec_cost );
      }
-    const auto n_sub = f_Block->get_number_nested_Blocks();
+    const auto n_sub = f_nsb;
     Index kvar = 0;
     for( Index index = 0 ; index < n_sub ; ++index )
      for( Index ivar = 0 ; ivar < pos_id_sbi[ index ] ; ++ivar ) {
@@ -1407,7 +1409,7 @@ void PrimalProximalHeur::process_outstanding_Modification( void )
 
  try {
   for( auto & mod : mods ) {
-   for( const auto & sbi : f_Block->get_nested_Blocks() ) {
+   for( const auto & sbi : v_component ) {
     if( mod->get_Block() != sbi )
      continue;
     if( dynamic_cast< C05FunctionModLin * >( mod.get() ) ) {
@@ -1868,7 +1870,7 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
   ProximalUnseen unseen( v_LBF , f_Block , ! iBCopy );
   Index index = 0;
 
-  for( const auto & sbi : f_Block->get_nested_Blocks() ) {
+  for( const auto & sbi : v_component ) {
    const auto chnl = sbi->open_channel();
    const auto mp = Observer::make_par( eModBlck , chnl );
    auto fobj = static_cast< Function * >(
@@ -2415,7 +2417,7 @@ void PrimalProximalHeur::add_penalty_terms( void )
  Index pos   = 0;
  Index index = 0;
 
- for( const auto & sbi : f_Block->get_nested_Blocks() ) {
+ for( const auto & sbi : v_component ) {
   const auto chnl = sbi->open_channel();
   const auto mp = Observer::make_par( eModBlck , chnl );
   auto fobj = static_cast< Function * >(
@@ -2497,7 +2499,7 @@ void PrimalProximalHeur::remove_penalty_terms( void )
 
  Index index = 0;
 
- for( const auto & sbi : f_Block->get_nested_Blocks() ) {
+ for( const auto & sbi : v_component ) {
   const auto chnl = sbi->open_channel();
   const auto mp = Observer::make_par( eModBlck , chnl );
   auto fobj = static_cast< Function * >(

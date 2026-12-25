@@ -362,6 +362,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (say, of the capacities of a `GeneralizedAssignmentBlock`) and solved the
   old problem
 
+- `PrimalProximalHeur` and `LagrangianDualRelaxationSolver` work on the
+  components of the decomposition, i.e., with `intRecursive` on the leaves
+  at which it stops, and no longer on the children of the `Block`: when
+  these had no `Variable` of their own (say, `MMCFNetworkDesignBlock` in
+  the per-arc formulation, whose binaries are in the knapsacks two levels
+  below) the heuristic had no `Variable` and the branching nothing to
+  branch upon. Each component is weighted with the weights of the `Block`
+  relaxed above it (`LagrangianDualSolver::component_weight()`), and the
+  value of a solution has the constant terms of all of them
+  (`relaxed_constant()`); with `intRecursive` off nothing changes
+
+- `LagrangianDualRelaxationSolver` never branches upon a continuous
+  variable, whatever its group: a component with continuous variables
+  (say, the knapsack of an arc of `MMCFNetworkDesignBlock`, whose items are
+  the flows and whose last is the design variable) made them candidates,
+  and a fractional flow was branched upon by fixing it to 0 or 1
+
 - `PrimalProximalHeur::process_outstanding_Modification()` takes the queue
   of the `Modification` under `f_mod_lock` and gives it back before
   processing it: `initialize()` with `intPenConstrBins` adds `Variable` to

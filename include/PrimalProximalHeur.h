@@ -723,13 +723,14 @@ class PrimalProximalHeur : public LagrangianDualSolver
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// the original objective of f_Block at the current values of the Variable
- /** The sum of subtree_value() over the sub-Blocks of f_Block plus the
-  * constant term of the Objective of f_Block itself, which has no Variable
-  * [see LagrangianDualSolver::set_Block()] but may have a constant (say,
-  * a fixed cost) that is part of the value of every solution. */
+ /** The sum of subtree_value() over the components plus the constant terms
+  * of the Objective of the Block whose constraints are relaxed, f_Block and,
+  * with intRecursive, those below it [see relaxed_constant()]: they have no
+  * Variable but may have a constant (say, a fixed cost) that is part of the
+  * value of every solution. */
 
  double solution_value( void ) {
-  double value = block_constant();
+  double value = relaxed_constant();
   for( Index idx = 0 ; idx < is_linear.size() ; ++idx )
    value += subtree_value( idx );
   return( value );
@@ -745,9 +746,9 @@ class PrimalProximalHeur : public LagrangianDualSolver
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// the original objective of the idx-th sub-Block and of its whole subtree
+ /// the original objective of the idx-th component and of its whole subtree
  /** Returns the value, at the current values of the Variable, of the copy
-  * of the objective of the idx-th sub-Block of f_Block plus that of the
+  * of the objective of the idx-th component [see v_component] plus that of the
   * copies of the objectives of all the Block nested into it, at any depth:
   * the objective of a sub-Block is in general not all of its cost, part of
   * which may be in its own nested Block. An objective of a nested Block
@@ -1260,6 +1261,9 @@ class PrimalProximalHeur : public LagrangianDualSolver
                       ///< sub-Block (working variable during initialize())
 
  // per-sub-Block dictionaries- - - - - - - - - - - - - - - - - - - - - - - -
+ // here a sub-Block is a component of the decomposition [see v_component],
+ // i.e., a child of f_Block, or with intRecursive a leaf further down
+
 
  std::vector< int > pos_id_sbi;
  ///< number of binary static Variables in each sub-Block
@@ -1312,8 +1316,8 @@ class PrimalProximalHeur : public LagrangianDualSolver
  ///< copy, being neither linear nor quadratic, and are evaluated as they are
 
  std::vector< double > W_sbi;
- ///< the weight of the Objective of each sub-Block [see
- ///< Block::set_objective_weight()], by which its value is multiplied
+ ///< the weight by which the Objective of each component enters that of
+ ///< f_Block [see LagrangianDualSolver::component_weight()]
 
  std::vector< std::vector< double > > W_nested , W_nested_quad , W_Obj_nested;
  ///< the weights of the Objective in Funct_nested, Funct_nested_quad and

@@ -896,7 +896,8 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
  /// the binary static variables that may be branched upon
  /** One entry per variable, in the order of the Lagrangian solution: the
   * first entry of vstrBranchGroups that has it, Inf< Index >() if none
-  * has, 0 for all if vstrBranchGroups is empty. Throws
+  * has, 0 for all if vstrBranchGroups is empty; Inf< Index >() for every
+  * continuous variable, which is never branched upon. Throws
   * std::invalid_argument if an entry has no variable [see
   * vstrBranchGroups]. */
 

@@ -925,8 +925,23 @@ LagrangianDualRelaxationSolver::branchable( void ) const
 {
  std::vector< Index > rank( NumStatVar ,
 			    f_branch_groups.empty() ? 0 : Inf< Index >() );
- if( f_branch_groups.empty() )
+
+ // a continuous variable is never branched upon, whatever its group: a
+ // component may have both kinds (say, a knapsack with continuous items)
+ auto continuous_out = [ & ]() {
+  Index k = 0;
+  for( const auto & sbv : idx_to_var_sbi1 )
+   for( const auto & dv : sbv ) {
+    if( ! dv.second->is_integer() )
+     rank[ k ] = Inf< Index >();
+    ++k;
+    }
+  };
+
+ if( f_branch_groups.empty() ) {
+  continuous_out();
   return( rank );
+  }
 
  // each entry is "name", "name[ i ]" or "name[ i : j ]", blanks being
  // allowed anywhere [see vstrBranchGroups]
@@ -957,13 +972,13 @@ LagrangianDualRelaxationSolver::branchable( void ) const
   entries.push_back( { s.substr( 0 , br ) , lo , hi } );
   }
 
- // the first entry that has each variable of the groups of the sub-Blocks,
- // then the ranks in the order in which PrimalProximalHeur has registered
- // the variables
+ // the first entry that has each variable of the groups of the components
+ // [see intRecursive], then the ranks in the order in which
+ // PrimalProximalHeur has registered the variables
  std::unordered_map< const ColVariable * , Index > first;
  std::vector< bool > named( entries.size() , false );
  std::vector< bool > hit( entries.size() , false );
- for( const auto & sbi : f_Block->get_nested_Blocks() )
+ for( const auto & sbi : v_component )
   for( const auto & group : sbi->get_static_variable_groups() ) {
    if( ! group )
     continue;
@@ -1004,6 +1019,7 @@ LagrangianDualRelaxationSolver::branchable( void ) const
    ++k;
    }
 
+ continuous_out();
  return( rank );
 
  }  // end( LagrangianDualRelaxationSolver::branchable )
