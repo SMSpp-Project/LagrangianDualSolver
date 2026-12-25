@@ -2536,18 +2536,20 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
  // them, and none can until they are with their fathers [see ComponentClaim]
  ComponentClaim claim( *this );
 
- // suspended inner Solver are registered again, so that the BlockSolverConfig
- // that registered them deletes them [see clear_inner_BlockSolverConfig()]
- if( f_suspended )
-  resume_inner_Solvers();
-
  // the dismantling below starts from the components held, as they were
  // when the Lagrangian Dual was formed; once it is done they are with their
  // fathers for good, hence nothing is held any longer
  if( ! v_held.empty() ) {
+  hold_components();
+  // suspended inner Solver are registered again, so that the
+  // BlockSolverConfig that registered them deletes them [see
+  // clear_inner_BlockSolverConfig()], with the components held as when
+  // they were registered the first time, and not owned, since each Solver
+  // locks its component when it loads it [see take_components_over()]
+  if( f_suspended )
+   resume_inner_Solvers();
   // as in set_Block(), with the components owned
   ComponentsLock locked( f_Block , v_component , f_id );
-  hold_components();
   v_held.clear();
   v_missed.clear();
   v_reweight.clear();
@@ -2752,6 +2754,17 @@ void LagrangianDualSolver::hold_components( void )
  // whether or not the caller owns them
  ComponentsLock locked( f_Block , v_component , f_id );
 
+ // a Solver of a component may hold it under a Block of its own, which is
+ // then v_held[ i ], and dispose of that Block when it is unregistered: if
+ // it is, the component is held by its LagBFunction, under which the
+ // Solver find it when they are registered again [see
+ // forget_gone_Solvers()]
+ for( Index i = 0 ; i < f_nsb ; ++i )
+  if( v_suspended[ i ] )
+   v_held[ i ] = v_LBF[ i ];
+  else
+   forget_gone_Solvers( i );
+
  for( Index i = 0 ; i < f_nsb ; ++i )
   set_father( v_component[ i ] , v_held[ i ] ,
 	      v_held[ i ] && v_held[ i ]->anyone_there() );
@@ -2938,8 +2951,10 @@ bool LagrangianDualSolver::suspend_inner_Solvers(
 {
  bool any = false;
  for( Index i = 0 ; i < v_inner_slvr.size() ; ++i ) {
-  if( v_inner_slvr[ i ].empty() || v_suspended[ i ] ||
-      ( ! by.f_comp_index.count( v_component[ i ] ) ) )
+  if( v_suspended[ i ] || ( ! by.f_comp_index.count( v_component[ i ] ) ) )
+   continue;
+  forget_gone_Solvers( i );  // those are not there to be un-registered
+  if( v_inner_slvr[ i ].empty() )
    continue;
   // until they are back, the LagBFunction has no inner Solver, rather than
   // the one that has taken the place of its own
@@ -2957,6 +2972,30 @@ bool LagrangianDualSolver::suspend_inner_Solvers(
  return( any );
 
  }  // end( LagrangianDualSolver::suspend_inner_Solvers )
+
+/*--------------------------------------------------------------------------*/
+
+bool LagrangianDualSolver::forget_gone_Solvers( Index i )
+{
+ auto & own = v_inner_slvr[ i ];
+ if( own.empty() )
+  return( false );
+
+ const auto & rs = v_component[ i ]->get_registered_solvers();
+ const auto out = [ & rs ]( Solver * s ) {
+  return( std::find( rs.begin() , rs.end() , s ) == rs.end() );
+  };
+ const auto n = own.size();
+ own.erase( std::remove_if( own.begin() , own.end() , out ) , own.end() );
+ if( own.size() == n )
+  return( false );
+
+ if( out( v_lbf_slvr[ i ] ) )
+  v_lbf_slvr[ i ] = nullptr;
+ v_held[ i ] = v_LBF[ i ];
+ return( true );
+
+ }  // end( LagrangianDualSolver::forget_gone_Solvers )
 
 /*--------------------------------------------------------------------------*/
 

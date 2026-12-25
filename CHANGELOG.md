@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `holders_test` (CMake and makefile), with `BSPar-nest.txt`,
+  `InnerBSCfg-nest.txt`, `BSPar-subgraft.txt`, `InnerBSCfg-subgraft.txt`,
+  `BSPar-graft.txt`, `InnerBSCfg-graft.txt`, `LDCfg-graft.txt` and
+  `LDCfg-hold.txt`, in which a `LagrangianDualSolver` inside another one
+  sees the weight of a component changed while it computes, the weights of
+  components whose `Solver` moves a sub-`Block` of theirs under a `Block`
+  of its own, as `BendersBFunction` does with its subproblems, change
+  while they are with their father and while they are held, and two
+  `LagrangianDualSolver` share components that a `Solver` of theirs moves
+  under a `Block` of its own, as `BendersDecompositionSolver` does with its
+  master
+
 - `concurrent_compute_test` (CMake and makefile), with `BSPar-race.txt` and
   `LDCfg-gate.txt`, in which two `LagrangianDualSolver` on the same `Block`
   compute in two threads, their inner `Solver` checking that the
@@ -270,6 +282,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for [see `SMSppSOplugin` in `lib/makefile-shared` of SMS++]
 
 ### Fixed
+
+- a `Solver` of a component that holds it under a `Block` of its own, as
+  `BendersDecompositionSolver` does with its master, and that is
+  unregistered while the component is with its father (suspended by
+  another `LagrangianDualSolver` that shares the components, or
+  unregistered and deleted by whoever changes the `BlockSolverConfig` of
+  the component) disposes of that `Block`, which the
+  `LagrangianDualSolver` still recorded as the father of the component
+  while it holds it: its next `compute()`, or its detachment, made the
+  component the son of a deleted `Block`, and a suspension unregistered a
+  deleted `Solver`. The `Solver` of a component that are no longer
+  registered to it are forgotten (`forget_gone_Solvers()`), and the
+  component is then held by its `LagBFunction`, under which the `Solver`
+  find it when they are registered again; the suspended `Solver` are
+  registered again before the `Solver` is detached with the components
+  held
 
 - an exception crossing `PrimalProximalHeur::compute()` leaves the
   `Solver` unlocked, the binaries fixed by the primal recovery, by the RINS

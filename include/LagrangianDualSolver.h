@@ -2974,8 +2974,13 @@ FRowConstraint * constraint_with_index( Index i ) {
   * component is easy, and it is recorded each time the component is given
   * back to v_father[ i ]. The rest of the time the Block to which this Solver
   * is attached is whole, so that any other Solver attached to it, another
-  * LagrangianDualSolver included, finds it as it is. Empty when the sub-Block
-  * are copied, or before the Lagrangian Dual is formed. */
+  * LagrangianDualSolver included, finds it as it is. A Solver of the
+  * component may also hold it under a Block of its own, as
+  * BendersDecompositionSolver does with its master, which is then v_held[ i ]
+  * and goes with the Solver: once the Solver is un-registered, suspended
+  * included, v_held[ i ] is the LagBFunction again [see
+  * forget_gone_Solvers()]. Empty when the sub-Block are copied, or before the
+  * Lagrangian Dual is formed. */
 
  std::vector< Block * > v_held;
 
@@ -3104,6 +3109,16 @@ FRowConstraint * constraint_with_index( Index i ) {
   * reloads it from scratch rather than registering it half-loaded. */
 
  void resume_inner_Solvers( void );
+
+ /// forgets the Solver of v_inner_slvr[ i ] that are no longer registered
+ /** Those that someone else has un-registered from v_component[ i ], and
+  * possibly deleted, since the component was given back to its father,
+  * say by changing its BlockSolverConfig: if any is, the component is held
+  * again by its LagBFunction [see v_held], since that Solver may have held
+  * it under a Block of its own that has gone with it, and true is
+  * returned. */
+
+ bool forget_gone_Solvers( Index i );
 
  /// sets intInnrSlvr of each LagBFunction to the position of v_lbf_slvr
  void point_LagBFunction_to_inner_Solver( void );

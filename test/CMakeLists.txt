@@ -228,6 +228,21 @@ add_test(NAME concurrent_compute_test
          COMMAND concurrent_compute_test
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ----- holders_test ------------------------------------------------------- #
+# a LagrangianDualSolver inside another one, with a weight changed while the
+# inner one computes, one whose components have a Solver that moves one of
+# their sub-Block under a Block of its own, with their weights changed, and
+# two LagrangianDualSolver whose components have a Solver that moves them
+# under a Block of its own; their inner Solver is defined by the tester, and
+# it reads BSPar-nest.txt, BSPar-subgraft.txt, BSPar-graft.txt and the files
+# they name from the working directory
+add_executable(holders_test test_holders.cpp)
+target_link_libraries(holders_test PRIVATE
+                      SMS++::LagrangianDualSolver)
+add_test(NAME holders_test
+         COMMAND holders_test
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ----- the label of this module's tests ------------------------------------ #
 
 # The label lets the module CI select exactly the tests exercising this module
