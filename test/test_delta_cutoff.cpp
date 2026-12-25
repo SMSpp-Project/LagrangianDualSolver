@@ -32,7 +32,12 @@
  * - x_0 (x_1 when maximizing) fixed to 0 before the first solve and unfixed
  *   after it, a change of the region, with the cutoff at 1.5: z is 2 (1),
  *   and the node, whose optimum is now 1 (2), is fenced by neither Solver,
- *   which a bound kept across the change would do.
+ *   which a bound kept across the change would do;
+ *
+ * - as the previous case, but x_0 (x_1) is unfixed by another thread while
+ *   the Solver is held in its apply() of a LagrangianChange that is no
+ *   branching, a change of the region issued by another thread while the
+ *   Solver changes the Block itself: the node is fenced by neither Solver.
  *
  * Each case is run on a minimization and on a maximization problem; the
  * value of intDeltaCutOff that each Solver reads back is checked, and so is
@@ -52,10 +57,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "AbstractBlock.h"
@@ -305,6 +312,63 @@ static void test_region( bool max , std::size_t k )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a LagrangianChange that is no branching, which the Solver applies to the
+/// Block [see LagrangianDualRelaxationSolver::apply()], and that holds it
+/// there until \p go is done, having said so in \p held
+
+class HeldChange : public LagrangianChange {
+ public:
+ HeldChange( std::promise< void > & held , std::future< void > go )
+  : LagrangianChange( AbstractChange::eChgSense , { 0 } , {} ) ,
+    f_held( held ) , f_go( std::move( go ) ) {}
+
+ Change * apply( Block * , bool = false , ModParam = eNoBlck ,
+		 ModParam = eNoBlck ) override {
+  f_held.set_value();
+  f_go.wait();
+  return( nullptr );
+  }
+
+ private:
+ std::promise< void > & f_held;
+ std::future< void > f_go;
+ };
+
+/*--------------------------------------------------------------------------*/
+/// as test_region(), but x_0 (x_1) is unfixed by another thread while the
+/// Solver applies a Change of its own, after the first solve
+
+static void test_foreign( bool max , std::size_t k )
+{
+ const auto what = name( "foreign" , max , k );
+ Run r;
+ start( r , max );
+ auto x = r.x[ max ? 1 : 0 ];
+ x->set_value( 0 );
+ x->is_fixed( true );
+ first_solve( r , k , max ? 1 : 2 , what );
+
+ std::promise< void > held , changed;
+ HeldChange hold( held , changed.get_future() );
+ std::thread other( [ & ]( void ) {
+  held.get_future().wait();
+  x->is_fixed( false );
+  changed.set_value();
+  } );
+ r.solver[ k ]->apply( & hold , false );
+ other.join();
+
+ const int status = solve( r , k , 1.5 );
+ const double b = bound( r , k );
+ check( ( status != Solver::kCutOff ) && usable( status ) &&
+	near( b , max ? 2 : 1 , 1e-5 ) ,
+	what + ": the node is fenced or the bound is wrong, status " +
+	std::to_string( status ) + ", bound " + std::to_string( b ) );
+
+ finish( r );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// get_Solution() after a solve leaves the Block to whoever owns it: to the
 /// Solver itself, and to another entity of this thread, which it cannot
 /// lock() and which makes it throw std::runtime_error
@@ -397,6 +461,7 @@ int main( void )
     test_constant( max , k );
     test_cost( max , k );
     test_region( max , k );
+    test_foreign( max , k );
     }
    }
   for( std::size_t k : { 0 , 1 } )

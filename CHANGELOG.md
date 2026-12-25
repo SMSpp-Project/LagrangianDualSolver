@@ -265,6 +265,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- With `intDeltaCutOff`, `LagrangianDualRelaxationSolver` counts a
+  `Modification` that may change the region and that another thread issues
+  while its `compute()`, `apply()` or `branch()` runs, which it ignored as
+  its own, so that a node could be fenced by a bound of a region that is no
+  longer there; only those issued on the thread of the call are its own,
+  and the bound is recorded with the region at the start of the solve
+  (assuming that the thread runs nothing else meanwhile, as a pool that
+  lent it to the task of another `Solver` would do);
+  `delta_cutoff_test` unfixes a variable from another thread while the
+  `Solver` is held in its `apply()`
+
 - two `LagrangianDualSolver` with `int_LDSlv_iBCopy` 0 that share some
   components no longer hold them at the same time: `compute()` unlocks the
   `Block` while the inner `Solver` runs, and another one computing in

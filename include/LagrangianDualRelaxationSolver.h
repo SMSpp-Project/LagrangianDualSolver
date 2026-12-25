@@ -411,8 +411,9 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
   *   FRealObjective with a LinearFunction, and no Modification that may
   *   change the feasible region [see Modification::may_shrink_region() and
   *   Modification::may_grow_region()] to have reached the Solver since the
-  *   solve, save those issued by its own compute(), apply() and branch();
-  *   otherwise, and with 0, the node is solved. */
+  *   start of the solve, save those that its own compute(), apply() and
+  *   branch() issue on the thread that runs them; otherwise, and with 0,
+  *   the node is solved. */
 
  enum int_par_type_LDRS {
   intApplyStrategy = intLastPPHPar ,  ///< where the branching is applied
@@ -601,8 +602,9 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
  /** With intDeltaCutOff, a Modification that may change the feasible region
   * [see Modification::may_shrink_region() and
   * Modification::may_grow_region()], or a GroupModification with one such,
-  * makes the bounds recorded so far unusable, unless it comes from the
-  * compute(), apply() or branch() of this Solver; then it is handled as
+  * makes the bounds recorded so far unusable, unless the compute(), apply()
+  * or branch() of this Solver issues it, on the thread that runs them (one
+  * that another thread issues meanwhile does count); then it is handled as
   * PrimalProximalHeur does. */
 
  void add_Modification( sp_Mod & mod ) override;
@@ -989,12 +991,9 @@ class LagrangianDualRelaxationSolver : public RelaxationSolver ,
  std::shared_ptr< const LagrangianChange::Costs > f_costs;
 
  /// the Modification received so far that may change the region, but those
- /// issued by this Solver [see add_Modification()]
+ /// that this Solver issues on the thread of its compute(), apply() or
+ /// branch() [see add_Modification()]
  std::atomic< std::size_t > f_region_epoch = 0;
-
- /// how many of compute(), apply() and branch() are running, whose
- /// Modification are not counted in f_region_epoch
- std::atomic< int > f_own = 0;
 
  /// the bound of the node that the last compute() has fenced with no solve,
  /// NaN if it has not [see intDeltaCutOff]

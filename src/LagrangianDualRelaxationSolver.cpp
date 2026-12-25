@@ -37,6 +37,8 @@
 
 #include <unordered_set>
 
+#include <vector>
+
 #include "LagrangianDualRelaxationSolver.h"
 
 #include "FRealObjective.h"
@@ -120,6 +122,31 @@ class RestartParameter
    Inf< ThinComputeInterface::idx_type >();
  int f_saved = 0;
  };
+
+// the Solver whose compute(), apply() or branch() runs on this thread, one
+// entry per call, as they nest: the Modification issued on this thread
+// while there is one of a Solver are its own [see add_Modification()]. This
+// assumes that the thread runs nothing but that call meanwhile: a task of
+// another Solver run by it (say, by a pool that lends the waiting thread)
+// would be taken for the Solver's own, while one of the Solver's own run by
+// another thread is counted, which only makes the fencing less frequent
+thread_local std::vector< const LagrangianDualRelaxationSolver * > t_own;
+
+class OwnWindow
+{
+ public:
+ explicit OwnWindow( const LagrangianDualRelaxationSolver * s ) {
+  t_own.push_back( s );
+  }
+ OwnWindow( const OwnWindow & ) = delete;
+ OwnWindow & operator=( const OwnWindow & ) = delete;
+ ~OwnWindow() { t_own.pop_back(); }
+ };
+
+bool own_window( const LagrangianDualRelaxationSolver * s )
+{
+ return( std::find( t_own.begin() , t_own.end() , s ) != t_own.end() );
+ }
 
 }  // anonymous namespace
 
@@ -431,9 +458,10 @@ void LagrangianDualRelaxationSolver::set_global_information(
 void LagrangianDualRelaxationSolver::add_Modification( sp_Mod & mod )
 {
  // one that may change the region, from outside this Solver, makes the
- // bounds recorded so far unusable [see intDeltaCutOff]; the changes of a
- // GroupModification are those of its parts
- if( f_delta_cutoff && ( f_own == 0 ) ) {
+ // bounds recorded so far unusable [see intDeltaCutOff]; one issued by
+ // another thread while this Solver changes the Block is from outside as
+ // well; the changes of a GroupModification are those of its parts
+ if( f_delta_cutoff && ( ! own_window( this ) ) ) {
   std::function< bool( const Modification & ) > region =
    [ & ]( const Modification & m ) -> bool {
    if( auto g = dynamic_cast< const GroupModification * >( & m ) ) {
@@ -499,8 +527,10 @@ void LagrangianDualRelaxationSolver::node_inner_ComputeConfig( bool node )
 
 int LagrangianDualRelaxationSolver::compute( bool changedvars )
 {
- ++f_own;
- ScopeExit own( [ this ] { --f_own; } );
+ OwnWindow own( this );
+ // the region the bound is computed in: a change that another thread makes
+ // during the solve leaves the record of the node behind it
+ const std::size_t epoch = f_region_epoch.load();
  // the node of the last apply() is that of this call only: a Change may not
  // outlive its node
  ScopeExit consume( [ this ] { f_node = nullptr; } );
@@ -547,7 +577,7 @@ int LagrangianDualRelaxationSolver::compute( bool changedvars )
   const double bound = f_max ? PrimalProximalHeur::get_ub()
                              : PrimalProximalHeur::get_lb();
   if( std::isfinite( bound ) )
-   f_node->set_record( { this , bound , f_costs , f_region_epoch.load() } );
+   f_node->set_record( { this , bound , f_costs , epoch } );
   }
 
  // the bound of a child just after its parent branched is an observation
@@ -659,8 +689,7 @@ Solution * LagrangianDualRelaxationSolver::get_true_solution(
 
 std::vector< Change * > LagrangianDualRelaxationSolver::branch( void )
 {
- ++f_own;
- ScopeExit own( [ this ] { --f_own; } );
+ OwnWindow own( this );
  if( f_solved )
   return( std::vector< Change * >() );
  auto cands = candidates();
@@ -1107,8 +1136,7 @@ Change * LagrangianDualRelaxationSolver::apply( Change * change ,
   throw( std::invalid_argument( "LagrangianDualRelaxationSolver::apply: "
 				"the Change is not a LagrangianChange" ) );
 
- ++f_own;
- ScopeExit own( [ this ] { --f_own; } );
+ OwnWindow own( this );
 
  // the next compute() solves the node this Change leads to if it is a
  // forward one, which has a centre, and an undo one leads to none whose
