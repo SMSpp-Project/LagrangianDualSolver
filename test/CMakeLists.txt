@@ -132,6 +132,24 @@ if (TARGET SMS++::BundleSolver)
     set_tests_properties(stop_cut_test PROPERTIES SKIP_RETURN_CODE 77)
 endif ()
 
+# ----- lagrangian_solution_test ------------------------------------------- #
+# vstr_LDSl_LagrSol: get_var_solution() writes in the chosen sub-Block an
+# optimal solution of the Lagrangian relaxation at the multipliers of the
+# bound, be the components hard or easy in the BundleSolver; it reads
+# BSPar-stop0.txt, GetInnerVarSolConfig.txt and the files they name from the
+# working directory, and it is skipped without Gurobi
+if (TARGET SMS++::BundleSolver)
+    add_executable(lagrangian_solution_test test_lagrangian_solution.cpp)
+    target_link_libraries(lagrangian_solution_test PRIVATE
+                          SMS++::LagrangianDualSolver
+                          SMS++::BundleSolver)
+    add_test(NAME lagrangian_solution_test
+             COMMAND lagrangian_solution_test
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(lagrangian_solution_test PROPERTIES
+                         SKIP_RETURN_CODE 77)
+endif ()
+
 # ----- primal_stages_test ------------------------------------------------- #
 # strImproveBSC and RINS of PrimalProximalHeur on small random instances of
 # the Generalized Assignment Problem: off, they change nothing, on, they

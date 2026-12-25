@@ -606,6 +606,9 @@ public:
   vstr_LDSl_Cfg = vstrLastParCDAS ,
   ///< parameter for "the cache of Configurations"
 
+  vstr_LDSl_LagrSol ,
+  ///< the sub-Block given the solution of the Lagrangian relaxation
+
   vstrLastLDSlvPar  ///< first allowed new vector-of-string parameter
                     /**< Convenience value for easily allow derived classes
 		     * to extend the set of vector-of-string parameters. */
@@ -1009,6 +1012,11 @@ public:
   *   various purposes; see all times where vstr_LDSl_Cfg is mentioned, such
   *   as str_LagBF_BCfg, str_LDBlck_BCfg, str_LagBF_BSCfg and
   *   str_LDBlck_BSCfg.
+  *
+  * - vstr_LDSl_LagrSol [empty]: the classname() of the sub-Block where
+  *   get_var_solution() writes, rather than the solution of the
+  *   "convexified" problem, an optimal solution of the Lagrangian
+  *   relaxation at the multipliers of the bound [see get_var_solution()].
   *
   * Any other parameter is one of the inner Solver, to which it is given;
   * this is the case, e.g., of the classname() of the components that a
@@ -1624,6 +1632,23 @@ public:
   * If solc == nullptr, or any other Configuration, the variable solution is
   * constructed for all the sub-Block.
   *
+  * The sub-Block whose classname() is in vstr_LDSl_LagrSol are given an
+  * optimal solution of their Lagrangian subproblem at the multipliers of the
+  * bound instead, found by the Solver of str_LagBF_BSCfg. Its Lagrangian cost
+  * is the value of the component there, also if the Lagrangian Dual is not
+  * solved exactly, which gives a subgradient of the bound with respect to
+  * data that multiply the component, such as its number of copies. It may
+  * well violate the relaxed constraints more than the "convexified" one.
+  *
+  * The sub-Block is solved again if the last solve was elsewhere, if the
+  * Solver may have moved on to other solutions (intMaxSol > 1), and at each
+  * call if it is "easy".
+  *
+  * std::logic_error is thrown if the Solver has no feasible solution, or if
+  * the rows of an "easy" sub-Block have the size Variable of the master
+  * problem [see Block::set_size_variable()], since then it cannot be solved
+  * alone; bit 3 of intDoEasy of the BundleSolver avoids the latter.
+  *
   * Unless the sub-Block are copied, the components are taken by their
   * LagBFunction for the time of the call [see hold_components()], and the
   * Block is owned, if the caller does not own it, while their fathers are
@@ -1632,7 +1657,9 @@ public:
   * threads do not call them on the same LagrangianDualSolver at once [see
   * Solver::lock()]. */
 
- void get_var_solution( Configuration * solc = nullptr ) override;
+ void get_var_solution( Configuration * solc = nullptr ) override {
+  write_var_solution( solc , true );
+  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// write the "current" dual solution
@@ -1945,7 +1972,7 @@ public:
  [[nodiscard]] const std::vector< std::string > & get_dflt_vstr_par(
 					     idx_type par ) const override {
   static const std::vector< std::string > _empty;
-  if( par == vstr_LDSl_Cfg )
+  if( ( par == vstr_LDSl_Cfg ) || ( par == vstr_LDSl_LagrSol ) )
    return( _empty );
   else
   return( InnerSolver->get_dflt_vstr_par( vstr_par_lds( par ) ) );
@@ -2019,6 +2046,8 @@ public:
   const override  {
   if( par == vstr_LDSl_Cfg )
    return( FCfg );
+  if( par == vstr_LDSl_LagrSol )
+   return( LagrSol );
 
   return( InnerSolver->get_vstr_par( vstr_par_lds( par ) ) );
   }
@@ -2103,6 +2132,8 @@ public:
   const override {
   if( name == "vstr_LDSl_Cfg" )
    return( vstr_LDSl_Cfg );
+  if( name == "vstr_LDSl_LagrSol" )
+   return( vstr_LDSl_LagrSol );
 
   return( vstr_par_is( InnerSolver->vstr_par_str2idx( name ) ) );
   }
@@ -2169,8 +2200,11 @@ public:
  [[nodiscard]] const std::string & vstr_par_idx2str( idx_type idx )
   const override {
   static const std::string _vstr_LDSl_Cfg = "vstr_LDSl_Cfg";
+  static const std::string _vstr_LDSl_LagrSol = "vstr_LDSl_LagrSol";
   if( idx == vstr_LDSl_Cfg )
    return( _vstr_LDSl_Cfg );
+  if( idx == vstr_LDSl_LagrSol )
+   return( _vstr_LDSl_LagrSol );
 
   return( InnerSolver->vstr_par_idx2str( vstr_par_lds( idx ) ) );
   }
@@ -2553,6 +2587,13 @@ FRowConstraint * constraint_with_index( Index i ) {
  double dual2mult( const FRowConstraint & con );
 
 /*--------------------------------------------------------------------------*/
+ /* Does get_var_solution(). If \p lagr is false vstr_LDSl_LagrSol is ignored
+ * and every sub-Block is given the solution of the "convexified" problem,
+ * which is what the derived classes that recover a solution start from. */
+
+ void write_var_solution( Configuration * solc , bool lagr );
+
+/*--------------------------------------------------------------------------*/
 /* Writes the current Lagrangian multipliers, i.e., the values the Variable
  * of the Lagrangian Dual hold (the last point the inner Solver has written
  * there), as the duals of the relaxed FRowConstraint, changed sign if they
@@ -2663,6 +2704,9 @@ FRowConstraint * constraint_with_index( Index i ) {
  ///< for which sub-Block change PushCostToOwner
 
  std::vector< std::string > FCfg;  ///< filenames for Configurations
+
+ std::vector< std::string > LagrSol;
+ ///< classname() of the sub-Block given the Lagrangian solution
  
  // generic fields- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
@@ -2945,12 +2989,11 @@ FRowConstraint * constraint_with_index( Index i ) {
  /// sets intInnrSlvr of each LagBFunction to the position of v_lbf_slvr
  void point_LagBFunction_to_inner_Solver( void );
 
- /// records in v_inner_slvr the Solver a call added to the components
- /** \p before holds, for each component, the Solver it had before the
-  * call; also records in v_lbf_slvr the one each LagBFunction uses. */
+ /// records in v_inner_slvr the Solver a call added to the i-th component
+ /** \p before holds the Solver it had before the call; also records in
+  * v_lbf_slvr the one its LagBFunction uses. */
 
- void record_inner_Solvers(
-		   const std::vector< std::vector< Solver * > > & before );
+ void record_inner_Solvers( Index i , const std::vector< Solver * > & before );
 
  /// the index in v_component of the component \p b is in, if any
  /** Walks up from \p b to f_Block; returns f_nsb if \p b is not inside any
@@ -2974,9 +3017,27 @@ FRowConstraint * constraint_with_index( Index i ) {
  void reweight_components( void );
 
  /// the Solver that the LagBFunction of the b-th component uses, if any
- /** nullptr if it is not a CDASolver, or if there is none. */
+ Solver * component_solver( Index b ) const;
 
- CDASolver * component_solver( Index b ) const;
+ /// the time left to solve a component again after compute()
+ /** What is left of the time limit of the inner Solver, INF if it has none
+  * or if compute() has used it all. */
+
+ double inner_time_left( void ) const;
+
+ /// solves the b-th component at the current multipliers within \p left
+ /** The time limit is only for this solve. The Lagrangian costs are left in
+  * the Objective of the component. */
+
+ void solve_component( Index b , double left );
+
+ /// writes an optimal solution of the b-th component at the multipliers
+ /** The one get_var_solution() writes for vstr_LDSl_LagrSol; the multipliers
+  * must be those of the bound already. \p mcfg is what map_back_solution()
+  * is given if the sub-Block is a copy. An "easy" component is owned for the
+  * time of the call, during which it is not a son of the master problem. */
+
+ void write_Lagrangian_solution( Index b , Configuration * mcfg );
 
  /// whether the b-th component is easy in the inner Solver
  /** True if the inner Block of the LagBFunction of the b-th component has

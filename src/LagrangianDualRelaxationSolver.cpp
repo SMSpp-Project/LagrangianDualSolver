@@ -624,7 +624,7 @@ Solution * LagrangianDualRelaxationSolver::get_Solution( Configuration * solc )
  if( ! lck )
   throw( std::runtime_error( "LagrangianDualRelaxationSolver::get_Solution: "
 			     "unable to lock the Block" ) );
- LagrangianDualSolver::get_var_solution( solc );
+ write_var_solution( solc , false );
  auto solution = f_Block->get_Solution( solc , false );  // loaded
  lck.unlock();
  return( solution );

@@ -608,7 +608,7 @@ int PrimalProximalHeur::compute( bool changedvars )
    return( res );
 
   if( LagrangianDualSolver::has_var_solution() )
-   LagrangianDualSolver::get_var_solution();
+   write_var_solution( nullptr , false );
 
     double cost;
   if( consensus_recovery( cost ) && is_recovered_feasible( cost ) ) {
@@ -1148,7 +1148,7 @@ int PrimalProximalHeur::compute( bool changedvars )
        LagrangianDualSolver::has_var_solution() ) {
     bool conv = true;
     try {
-     LagrangianDualSolver::get_var_solution();
+     write_var_solution( nullptr , false );
      }
     catch( std::invalid_argument & ) {
      conv = false;
