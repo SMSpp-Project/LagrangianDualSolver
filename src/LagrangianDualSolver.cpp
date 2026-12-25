@@ -308,16 +308,10 @@ void LagrangianDualSolver::set_Block( Block * block )
 			     "int_LDSlv_iBCopy cannot be used" ) );
    // which is the same problem, the weight of its Objective and its
    // constraints weight comprised, and those of its sub-Block at any depth
+   // [see below]
    csbi->set_objective_weight( sb[ i ]->get_objective_weight() , eNoMod );
    csbi->set_constraints_weight( sb[ i ]->get_constraints_weight() ,
                                  eNoMod );
-   try {
-    copy_weights( sb[ i ] , csbi );
-    }
-   catch( ... ) {
-    delete csbi;
-    throw;
-    }
    }
   else         // evicting the sub-Block
    csbi = sb[ i ];  // use the original sub-Block; note that its father
@@ -349,6 +343,20 @@ void LagrangianDualSolver::set_Block( Block * block )
    auto cBCi = BCi->clone();
    cBCi->apply( csbi );
    delete cBCi;
+   }
+
+  // the weights of the sub-Block of the copy at any depth, once its
+  // abstract Variable are generated, since some sub-Block may only appear
+  // then, and hence after its BlockConfig-uration
+  if( iBCopy ) {
+   try {
+    csbi->generate_abstract_variables();
+    copy_weights( sb[ i ] , csbi );
+    }
+   catch( ... ) {
+    delete csbi;
+    throw;
+    }
    }
 
   // the weight of the Block above the component [see v_component_w] goes on

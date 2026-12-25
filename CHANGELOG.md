@@ -269,6 +269,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Solver of each sub-Block (`-v3`), since they did not exist yet
 
 - the copy of a sub-`Block` that `LagrangianDualSolver` makes with
+  `int_LDSlv_iBCopy`, and the copy of the `Block` of the primal recovery of
+  `PrimalProximalHeur` with `strRecoveryBCfg`, are given the weights of
+  their sub-`Block` once their abstract `Variable` are generated (the
+  former after its `BlockConfig`), and not before: some sub-`Block` may only
+  appear then, and the copy of a `Block` with weights on them was refused;
+  `copy_weights_test` checks both again with a `Block` whose sub-`Block`
+  are made by `generate_abstract_variables()`
+
+- the copy of a sub-`Block` that `LagrangianDualSolver` makes with
   `int_LDSlv_iBCopy`, and the copy of the `Block` on which
   `PrimalProximalHeur` solves the restricted problems of the primal
   recovery with `strRecoveryBCfg`, are given by `copy_weights()` the

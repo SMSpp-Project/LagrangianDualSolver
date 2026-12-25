@@ -28,7 +28,10 @@
  * the optimum, two LagrangianDualSolver, the second of which copies the
  * components, and two PrimalProximalHeur, the second of which solves the
  * primal recovery on a copy of the Block: each copy has to give what the
- * original gives.
+ * original gives. The same Block is then built by GeneratedBlock, whose
+ * sub-Block only appear when its abstract Variable are generated, and
+ * whose copy has none of them until its own are: the weights have to be
+ * given to the copy after that.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -183,6 +186,147 @@ static Block * make_problem( std::vector< ColVariable * > & x ,
  }
 
 /*--------------------------------------------------------------------------*/
+/// the same Block as make_problem(), with the root and each component that
+/// build their sub-Block, Variable, Constraint and Objective only when their
+/// abstract Variable are generated, as a Block whose structure is decided
+/// by its formulation, and whose copy [see get_R3_Block()] is a
+/// GeneratedBlock of the same data, which has therefore no sub-Block (nor
+/// their weights) until its own are generated
+
+class GeneratedBlock : public AbstractBlock {
+
+ public:
+
+ /// the root with \p k < 0, else the component k
+ explicit GeneratedBlock( int k , Block * father = nullptr )
+  : AbstractBlock( father ) , f_k( k ) {}
+
+ void generate_abstract_variables( Configuration * stvv = nullptr )
+  override {
+  if( f_built )
+   return;
+  f_built = true;
+  if( f_k < 0 )
+   for( std::size_t k = 0 ; k < C.size() ; ++k )
+    add_nested_Block( new GeneratedBlock( int( k ) , this ) );
+  else
+   build_component();
+  AbstractBlock::generate_abstract_variables( stvv );
+  if( f_k < 0 )
+   build_root();
+  }
+
+ Block * get_R3_Block( Configuration * r3bc = nullptr ,
+                       Block * base = nullptr ,
+                       Block * father = nullptr ) override {
+  if( r3bc || base )
+   return( AbstractBlock::get_R3_Block( r3bc , base , father ) );
+  return( new GeneratedBlock( f_k , father ) );
+  }
+
+ /// the values of the x_k and of the y_k of the copy \p R3B
+ void map_back_solution( Block * R3B , Configuration * r3bc = nullptr ,
+                         Configuration * solc = nullptr ) override {
+  copy_values( static_cast< GeneratedBlock * >( R3B ) , this );
+  }
+
+ /// the values of the x_k and of the y_k given to the copy \p R3B
+ void map_forward_solution( Block * R3B , Configuration * r3bc = nullptr ,
+                            Configuration * solc = nullptr ) override {
+  copy_values( this , static_cast< GeneratedBlock * >( R3B ) );
+  }
+
+ ColVariable * f_x = nullptr;  ///< x_k of the component k
+ ColVariable * f_y = nullptr;  ///< y_k of the component k
+
+ private:
+
+ /// x_k, y_k <= x_k and the sub-Block with y_k and its Objective
+ void build_component( void ) {
+  const auto k = std::size_t( f_k );
+  auto e = new AbstractBlock( this );
+  add_nested_Block( e );
+
+  f_x = new ColVariable;
+  f_x->set_type( ColVariable::kBinary );
+  add_static_variable( * f_x , ( "x" + std::to_string( k ) ).c_str() );
+
+  f_y = new ColVariable;
+  f_y->set_type( ColVariable::kContinuous );
+  f_y->is_positive( true , eNoMod );
+  e->add_static_variable( * f_y , ( "y" + std::to_string( k ) ).c_str() );
+
+  auto of = new FRealObjective( e , new LinearFunction(
+                       LinearFunction::v_coeff_pair{ { f_y , C[ k ] } } ) );
+  of->set_sense( Objective::eMin );
+  e->set_objective( of );
+
+  auto on = new FRowConstraint;
+  on->set_function( new LinearFunction(
+            LinearFunction::v_coeff_pair{ { f_y , 1.0 } , { f_x , -1.0 } } ) );
+  on->set_lhs( - Inf< double >() );
+  on->set_rhs( 0 );
+  add_static_constraint( * on , ( "on" + std::to_string( k ) ).c_str() );
+
+  auto bof = new FRealObjective( this , new LinearFunction(
+                        LinearFunction::v_coeff_pair{ { f_x , 0.0 } } ) );
+  bof->set_sense( Objective::eMin );
+  set_objective( bof );
+  }
+
+ /// the demand row and the Objective of the root
+ void build_root( void ) {
+  LinearFunction::v_coeff_pair link;
+  for( auto b : get_nested_Blocks() )
+   link.push_back( { static_cast< GeneratedBlock * >( b )->f_y , 1.0 } );
+  auto row = new FRowConstraint;
+  row->set_function( new LinearFunction( std::move( link ) ) );
+  row->set_lhs( D );
+  row->set_rhs( Inf< double >() );
+  add_static_constraint( * row , "demand" );
+
+  auto of = new FRealObjective( this , new LinearFunction() );
+  of->set_sense( Objective::eMin );
+  set_objective( of );
+  }
+
+ /// the values of the x_k and of the y_k of \p from given to \p to
+ static void copy_values( GeneratedBlock * from , GeneratedBlock * to ) {
+  if( from->f_k >= 0 ) {
+   to->f_x->set_value( from->f_x->get_value() );
+   to->f_y->set_value( from->f_y->get_value() );
+   return;
+   }
+  using GB = GeneratedBlock;
+  for( Index k = 0 ; k < from->get_number_nested_Blocks() ; ++k )
+   copy_values( static_cast< GB * >( from->get_nested_Block( k ) ) ,
+                static_cast< GB * >( to->get_nested_Block( k ) ) );
+  }
+
+ int f_k;              ///< the root if < 0, else the component f_k
+ bool f_built = false;  ///< whether the content has been built
+
+ };  // end( class( GeneratedBlock ) )
+
+/*--------------------------------------------------------------------------*/
+/// the Block of GeneratedBlock, its abstract Variable generated, with the
+/// weights of the sub-Block of the components, the x_k and the y_k
+
+static Block * make_generated_problem( std::vector< ColVariable * > & x ,
+                                       std::vector< ColVariable * > & y )
+{
+ auto root = new GeneratedBlock( -1 );
+ root->generate_abstract_variables();
+ for( std::size_t k = 0 ; k < C.size() ; ++k ) {
+  auto b = static_cast< GeneratedBlock * >( root->get_nested_Block( k ) );
+  b->get_nested_Block( 0 )->set_objective_weight( W[ k ] , eNoMod );
+  x.push_back( b->f_x );
+  y.push_back( b->f_y );
+  }
+ return( root );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// computes s, returning the solution of the Variable and its value, or
 /// a failed check and Inf< double >()
 
@@ -218,6 +362,84 @@ static double run( Solver * s , const std::vector< ColVariable * > & x ,
 
 /*--------------------------------------------------------------------------*/
 
+/// the Solver of BSPar-weights.txt on the Block of make_problem(), or of
+/// make_generated_problem() with \p generated; false if they cannot be
+/// attached
+
+static bool battery( bool generated )
+{
+ const std::string tag = generated ? ", generated sub-Block" : "";
+ auto bsc = dynamic_cast< BlockSolverConfig * >(
+                                     Configuration::deserialize( File ) );
+ if( ! bsc ) {
+  std::cout << File << " does not hold a BlockSolverConfig" << std::endl;
+  return( false );
+  }
+
+ std::vector< ColVariable * > x , y;
+ auto root = generated ? make_generated_problem( x , y )
+                       : make_problem( x , y );
+ try {
+  bsc->apply( root );
+  }
+ catch( const std::exception & e ) {
+  check( false , File + tag + ": " + e.what() );
+  return( true );  // what is half attached is left as it is
+  }
+ const std::vector< Solver * > s( root->get_registered_solvers().begin() ,
+                                   root->get_registered_solvers().end() );
+ if( s.size() != 5 ) {
+  std::cout << File << " attaches " << s.size() << " Solver, not 5"
+            << std::endl;
+  return( false );
+  }
+
+ std::vector< double > sol;
+ const double opt = run( s[ 0 ] , x , y , "GRBMILPSolver" + tag , sol );
+ check( close( opt , Opt ) , "GRBMILPSolver" + tag + ": value " +
+        std::to_string( opt ) + ", optimum " + std::to_string( Opt ) );
+
+ // the bounds of the Lagrangian Dual, of the components and of their copies
+ for( int i : { 1 , 2 } ) {
+  const std::string what = ( i == 1 ? "LagrangianDualSolver"
+                                    : "LagrangianDualSolver, copies" ) + tag;
+  auto lds = static_cast< CDASolver * >( s[ i ] );
+  int status = Solver::kError;
+  try {
+   status = lds->compute();
+   }
+  catch( const std::exception & e ) {
+   check( false , what + ": " + e.what() );
+   continue;
+   }
+  check( status == Solver::kOK , what + ": status " +
+         std::to_string( status ) );
+  check( close( lds->get_lb() , Bound ) , what + ": bound " +
+         std::to_string( lds->get_lb() ) + ", Q = " +
+         std::to_string( Bound ) );
+  }
+
+ // the heuristic, its recovery in place and on the copy
+ std::vector< double > in_place , copy;
+ const double v_in = run( s[ 3 ] , x , y , "PrimalProximalHeur" + tag ,
+                          in_place );
+ const double v_copy = run( s[ 4 ] , x , y ,
+                            "PrimalProximalHeur, copy" + tag , copy );
+ check( close( v_copy , v_in ) , "PrimalProximalHeur" + tag +
+        ": value on the copy " + std::to_string( v_copy ) + ", in place " +
+        std::to_string( v_in ) );
+ check( v_in >= Opt - 1e-6 , "PrimalProximalHeur" + tag + ": value " +
+        std::to_string( v_in ) + " below the optimum" );
+
+ bsc->clear();
+ bsc->apply( root );
+ delete bsc;
+ delete root;
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int main( void )
 {
  // the MILP, the master problems and the components are Gurobi's [see
@@ -228,56 +450,9 @@ int main( void )
   return( 77 );
   }
 
- auto bsc = dynamic_cast< BlockSolverConfig * >(
-                                     Configuration::deserialize( File ) );
- if( ! bsc ) {
-  std::cout << File << " does not hold a BlockSolverConfig" << std::endl;
-  return( 1 );
-  }
-
- std::vector< ColVariable * > x , y;
- auto root = make_problem( x , y );
- bsc->apply( root );
- const std::vector< Solver * > s( root->get_registered_solvers().begin() ,
-                                   root->get_registered_solvers().end() );
- if( s.size() != 5 ) {
-  std::cout << File << " attaches " << s.size() << " Solver, not 5"
-            << std::endl;
-  return( 1 );
-  }
-
- std::vector< double > sol;
- const double opt = run( s[ 0 ] , x , y , "GRBMILPSolver" , sol );
- check( close( opt , Opt ) , "GRBMILPSolver: value " + std::to_string( opt )
-        + ", optimum " + std::to_string( Opt ) );
-
- // the bounds of the Lagrangian Dual, of the components and of their copies
- for( int i : { 1 , 2 } ) {
-  const std::string what = i == 1 ? "LagrangianDualSolver"
-                                  : "LagrangianDualSolver, copies";
-  auto lds = static_cast< CDASolver * >( s[ i ] );
-  const int status = lds->compute();
-  check( status == Solver::kOK , what + ": status " +
-         std::to_string( status ) );
-  check( close( lds->get_lb() , Bound ) , what + ": bound " +
-         std::to_string( lds->get_lb() ) + ", Q = " +
-         std::to_string( Bound ) );
-  }
-
- // the heuristic, its recovery in place and on the copy
- std::vector< double > in_place , copy;
- const double v_in = run( s[ 3 ] , x , y , "PrimalProximalHeur" , in_place );
- const double v_copy = run( s[ 4 ] , x , y , "PrimalProximalHeur, copy" ,
-                           copy );
- check( close( v_copy , v_in ) , "PrimalProximalHeur: value on the copy " +
-        std::to_string( v_copy ) + ", in place " + std::to_string( v_in ) );
- check( v_in >= Opt - 1e-6 , "PrimalProximalHeur: value " +
-        std::to_string( v_in ) + " below the optimum" );
-
- bsc->clear();
- bsc->apply( root );
- delete bsc;
- delete root;
+ for( bool generated : { false , true } )
+  if( ! battery( generated ) )
+   return( 1 );
 
  if( failures )
   std::cout << failures << " checks failed" << std::endl;

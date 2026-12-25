@@ -2657,11 +2657,13 @@ FRowConstraint * constraint_with_index( Index i ) {
   * same position [see Block::set_objective_weight() and
   * Block::set_constraints_weight()], which get_R3_Block() does not carry and
   * AbstractBlock::mirror() does; the two weights, when equal, are set
-  * together [see Block::set_weight()]. No Modification is issued, since no
-  * Solver is registered to \p copy yet. If \p copy has not as many sub-Block
-  * as \p from somewhere in the tree, std::invalid_argument is thrown when a
-  * sub-Block of \p from there, or below, has a weight other than 1, which
-  * \p copy could not carry. The weights of \p from itself are not given. */
+  * together [see Block::set_weight()]. It is called once the abstract
+  * Variable of \p copy are generated, since some sub-Block may only appear
+  * then. No Modification is issued, since no Solver is registered to \p
+  * copy yet. If \p copy has not as many sub-Block as \p from somewhere in
+  * the tree, std::invalid_argument is thrown when a sub-Block of \p from
+  * there, or below, has a weight other than 1, which \p copy could not
+  * carry. The weights of \p from itself are not given. */
 
  static void copy_weights( const Block * from , Block * copy ) {
   const auto n = from->get_number_nested_Blocks();

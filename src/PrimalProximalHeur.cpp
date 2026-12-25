@@ -1947,10 +1947,13 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
   delete bc;
 
   // the copy is the same problem, the weights of f_Block and of its
-  // sub-Block at any depth comprised, which get_R3_Block() does not carry
+  // sub-Block at any depth comprised, which get_R3_Block() does not carry;
+  // those of the sub-Block once its abstract Variable are generated, since
+  // some sub-Block may only appear then
   copy->set_objective_weight( f_Block->get_objective_weight() , eNoMod );
   copy->set_constraints_weight( f_Block->get_constraints_weight() ,
                                 eNoMod );
+  copy->generate_abstract_variables();
   try {
    copy_weights( f_Block , copy );
    }
@@ -1963,7 +1966,6 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
    return( false );
    }
 
-  copy->generate_abstract_variables();
   const auto from = static_col_variables( f_Block );
   const auto to = static_col_variables( copy );
   if( from.size() != to.size() ) {
