@@ -200,8 +200,9 @@ endif ()
 # ----- copy_weights_test --------------------------------------------------- #
 # the copies of the components (int_LDSlv_iBCopy) and of the Block of the
 # primal recovery (strRecoveryBCfg) have the weights of the sub-Block at any
-# depth; it reads BSPar-weights.txt and the files it names from the working
-# directory, and it is skipped without Gurobi
+# depth, and the latter is made with the Block read_lock()-ed unless the
+# identity of the Solver owns it; it reads BSPar-weights.txt and the files it
+# names from the working directory, and it is skipped without Gurobi
 if (TARGET SMS++::BundleSolver)
     add_executable(copy_weights_test test_copy_weights.cpp)
     target_link_libraries(copy_weights_test PRIVATE
@@ -212,6 +213,19 @@ if (TARGET SMS++::BundleSolver)
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     set_tests_properties(copy_weights_test PROPERTIES SKIP_RETURN_CODE 77)
 endif ()
+
+# ----- concurrent_compute_test -------------------------------------------- #
+# two LagrangianDualSolver on the same Block, computing in two threads, do
+# not hold the components at the same time: the second waits for the first,
+# or throws if its caller owns the Block; their inner Solver is defined by
+# the tester, and it reads BSPar-race.txt and the file it names from the
+# working directory
+add_executable(concurrent_compute_test test_concurrent_compute.cpp)
+target_link_libraries(concurrent_compute_test PRIVATE
+                      SMS++::LagrangianDualSolver)
+add_test(NAME concurrent_compute_test
+         COMMAND concurrent_compute_test
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ----- the label of this module's tests ------------------------------------ #
 

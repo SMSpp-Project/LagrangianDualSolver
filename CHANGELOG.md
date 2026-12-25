@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `concurrent_compute_test` (CMake and makefile), with `BSPar-race.txt` and
+  `LDCfg-gate.txt`, in which two `LagrangianDualSolver` on the same `Block`
+  compute in two threads, their inner `Solver` checking that the
+  components are held by the one that computes
+
 - `reweight_test` (CMake and makefile), which solves the Lagrangian Dual of
   a small linear program, changes the weights of a component, or of its
   sub-`Block`, with `set_weight()` and solves it again, the bound having to
@@ -159,6 +164,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PrimalProximalHeur`, are taken by the `FlagLock` of SMS++, which does the
   same
 
+- the `BoxSolver` of the conditional bound of the Lagrangian Dual (see
+  `box_bound()`) is attached to the inner `Block` of each `LagBFunction`
+  for its `compute()` only, and no longer registered and unregistered, so
+  that the `Solver` of the `LagBFunction` is not taken for a new one at each
+  `compute()` (see `Block::get_Solver_version()` in SMS++)
+
 - the comments say that with `int_LDSlv_iBCopy` a change of a sub-`Block`
   reaches its copy only through its `map_forward_Modification()`, which
   maps the physical `Modification` and not the abstract ones, so that a
@@ -285,6 +296,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `LagrangianDualRelaxationSolver` counts a `GroupModification` that may
+  change the region also when it is delivered within its `compute()`,
+  `apply()` or `branch()`, since the thread that closes the channel
+  delivers with it the `Modification` that other threads have issued into
+  the channel, so that a node could be fenced by a bound of a region that
+  is no longer there; `delta_cutoff_test` unfixes a variable from another
+  thread into a channel that the `Solver` closes in its `apply()`
+
+- the copy of the `Block` on which `PrimalProximalHeur` solves the
+  restricted problems of the primal recovery and of the RINS
+  (`strRecoveryBCfg`) is made with the `Block` `read_lock()`-ed with the
+  identity of the `Solver`, unless it owns it already, and
+  `std::runtime_error` is thrown if it cannot: `compute()` gives the
+  `Block` back after processing the `Modification`, and `get_R3_Block()`
+  then read it with no lock while another `Solver` could write it;
+  `copy_weights_test` checks a `Block` owned by the entity whose identity
+  is lent, one owned by another entity of the same thread, and that a free
+  one is left free
+
+- `LagrangianDualRelaxationSolver` counts the `Modification` that may
+  change the region also while `intDeltaCutOff` is 0, so that a node
+  recorded before is not fenced, when it is 1 again, by a bound of a region
+  that has changed in between; `add_Modification()` no longer reads
+  `intDeltaCutOff`, which another thread may be setting;
+  `delta_cutoff_test` unfixes a variable while it is 0
+
+- With `intDeltaCutOff`, `LagrangianDualRelaxationSolver` counts a
+  `Modification` that may change the region and that another thread issues
+  while its `compute()`, `apply()` or `branch()` runs, which it ignored as
+  its own, so that a node could be fenced by a bound of a region that is no
+  longer there; only those issued on the thread of the call are its own,
+  and the bound is recorded with the region at the start of the solve
+  (assuming that the thread runs nothing else meanwhile, as a pool that
+  lent it to the task of another `Solver` would do);
+  `delta_cutoff_test` unfixes a variable from another thread while the
+  `Solver` is held in its `apply()`
+
+- two `LagrangianDualSolver` with `int_LDSlv_iBCopy` 0 that share some
+  components no longer hold them at the same time: `compute()` unlocks the
+  `Block` while the inner `Solver` runs, and another one computing in
+  another thread moved the components under its own `LagBFunction`, so
+  that the first one recorded the wrong father when it gave them back.
+  Each one now claims the components before it holds them, and the second
+  waits until the first gives them back, or throws `std::runtime_error` if
+  waiting could deadlock (its caller owns the `Block`, or the first one is
+  in the same thread)
+
+- `LagrangianDualSolver::set_log()`, and that of `PrimalProximalHeur`,
+  give the log also to the Solver of the sub-Blocks, through
+  `LagBFunction::set_inner_log()` of SMS++, which gives it also to those
+  that the BlockSolverConfig of the `LagBFunction` registers only at its
+  first `compute()`; before, only the inner Solver had it, and the Solver
+  of the sub-Blocks logged nothing even when a tool gave the log to the
+  Solver of each sub-Block (`-v3`), since they did not exist yet
+
 - the copy of a sub-`Block` that `LagrangianDualSolver` makes with
   `int_LDSlv_iBCopy`, and the copy of the `Block` on which
   `PrimalProximalHeur` solves the restricted problems of the primal
@@ -294,7 +360,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (which `PrimalProximalHeur` did not give either): `get_R3_Block()` does
   not carry them, and the copy was a problem in which every sub-`Block`
   counted once; `copy_weights_test` checks both with weights other than 1
-  below the copied `Block`
+  below the copied `Block`. The weights are given once the abstract
+  `Variable` of the copy are generated (that of `int_LDSlv_iBCopy` after
+  its `BlockConfig`), since some sub-`Block` may only appear then, and a
+  copy of a `Block` with weights on them would be refused;
+  `copy_weights_test` also checks it with a `Block` whose sub-`Block` are
+  made by `generate_abstract_variables()`
 
 - `LagrangianDualSolver::compute()` holds its mutex by a
   `std::unique_lock< Solver >` taken before the components are held and
@@ -340,6 +411,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   attached to it, which from then on did not see the changes that followed
   (say, of the capacities of a `GeneralizedAssignmentBlock`) and solved the
   old problem
+
+- `PrimalProximalHeur` and `LagrangianDualRelaxationSolver` work on the
+  components of the decomposition, i.e., with `intRecursive` on the leaves
+  at which it stops, and no longer on the children of the `Block`: when
+  these had no `Variable` of their own (say, `MMCFNetworkDesignBlock` in
+  the per-arc formulation, whose binaries are in the knapsacks two levels
+  below) the heuristic had no `Variable` and the branching nothing to
+  branch upon. Each component is weighted with the weights of the `Block`
+  relaxed above it (`LagrangianDualSolver::component_weight()`), and the
+  value of a solution has the constant terms of all of them
+  (`relaxed_constant()`); with `intRecursive` off nothing changes
+
+- `LagrangianDualRelaxationSolver` never branches upon a continuous
+  variable, whatever its group: a component with continuous variables
+  (say, the knapsack of an arc of `MMCFNetworkDesignBlock`, whose items are
+  the flows and whose last is the design variable) made them candidates,
+  and a fractional flow was branched upon by fixing it to 0 or 1
 
 - `PrimalProximalHeur::process_outstanding_Modification()` takes the queue
   of the `Modification` under `f_mod_lock` and gives it back before

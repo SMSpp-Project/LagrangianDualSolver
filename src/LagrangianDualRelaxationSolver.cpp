@@ -37,6 +37,8 @@
 
 #include <unordered_set>
 
+#include <vector>
+
 #include "LagrangianDualRelaxationSolver.h"
 
 #include "FRealObjective.h"
@@ -120,6 +122,40 @@ class RestartParameter
    Inf< ThinComputeInterface::idx_type >();
  int f_saved = 0;
  };
+
+// the Solver whose compute(), apply() or branch() runs on this thread, one
+// entry per call, as they nest: the Modification issued on this thread
+// while there is one of a Solver are its own [see add_Modification()]. The
+// entries are Solver, so that the call of one never makes those of another
+// its own, each looking for itself; what the thread does within the call
+// is the work of the Solver, the Solver it calls in turn included (say, an
+// inner LagrangianDualRelaxationSolver, whose Modification are those of the
+// call as they were with a counter), since no thread runs the work of
+// another Solver while it waits: each thread that the Solver of SMS++ start
+// (the workers of BranchAndXSolver, each with a Solver and a copy of the
+// Block of its own, the components of PrimalProximalHeur, the parallel
+// loops of the decompositions) runs only the task it was started for, and
+// nothing is stolen. A pool that lent a waiting thread to the task of
+// another Solver would make the Modification of that task the Solver's own;
+// those of the Solver's own work run by another thread are counted, which
+// only makes the fencing less frequent
+thread_local std::vector< const LagrangianDualRelaxationSolver * > t_own;
+
+class OwnWindow
+{
+ public:
+ explicit OwnWindow( const LagrangianDualRelaxationSolver * s ) {
+  t_own.push_back( s );
+  }
+ OwnWindow( const OwnWindow & ) = delete;
+ OwnWindow & operator=( const OwnWindow & ) = delete;
+ ~OwnWindow() { t_own.pop_back(); }
+ };
+
+bool own_window( const LagrangianDualRelaxationSolver * s )
+{
+ return( std::find( t_own.begin() , t_own.end() , s ) != t_own.end() );
+ }
 
 }  // anonymous namespace
 
@@ -431,9 +467,15 @@ void LagrangianDualRelaxationSolver::set_global_information(
 void LagrangianDualRelaxationSolver::add_Modification( sp_Mod & mod )
 {
  // one that may change the region, from outside this Solver, makes the
- // bounds recorded so far unusable [see intDeltaCutOff]; the changes of a
- // GroupModification are those of its parts
- if( f_delta_cutoff && ( f_own == 0 ) ) {
+ // bounds recorded so far unusable [see intDeltaCutOff], also while that
+ // is 0, so that the records made before survive no change of the region
+ // when it is 1 again; one issued by another thread while this Solver
+ // changes the Block is from outside as well, and so is a
+ // GroupModification, which the thread that closes its channel delivers
+ // also with the Modification that other threads have issued into it; the
+ // changes of a GroupModification are those of its parts
+ if( ( ! own_window( this ) ) ||
+     dynamic_cast< const GroupModification * >( mod.get() ) ) {
   std::function< bool( const Modification & ) > region =
    [ & ]( const Modification & m ) -> bool {
    if( auto g = dynamic_cast< const GroupModification * >( & m ) ) {
@@ -499,8 +541,10 @@ void LagrangianDualRelaxationSolver::node_inner_ComputeConfig( bool node )
 
 int LagrangianDualRelaxationSolver::compute( bool changedvars )
 {
- ++f_own;
- ScopeExit own( [ this ] { --f_own; } );
+ OwnWindow own( this );
+ // the region the bound is computed in: a change that another thread makes
+ // during the solve leaves the record of the node behind it
+ const std::size_t epoch = f_region_epoch.load();
  // the node of the last apply() is that of this call only: a Change may not
  // outlive its node
  ScopeExit consume( [ this ] { f_node = nullptr; } );
@@ -547,7 +591,7 @@ int LagrangianDualRelaxationSolver::compute( bool changedvars )
   const double bound = f_max ? PrimalProximalHeur::get_ub()
                              : PrimalProximalHeur::get_lb();
   if( std::isfinite( bound ) )
-   f_node->set_record( { this , bound , f_costs , f_region_epoch.load() } );
+   f_node->set_record( { this , bound , f_costs , epoch } );
   }
 
  // the bound of a child just after its parent branched is an observation
@@ -659,8 +703,7 @@ Solution * LagrangianDualRelaxationSolver::get_true_solution(
 
 std::vector< Change * > LagrangianDualRelaxationSolver::branch( void )
 {
- ++f_own;
- ScopeExit own( [ this ] { --f_own; } );
+ OwnWindow own( this );
  if( f_solved )
   return( std::vector< Change * >() );
  auto cands = candidates();
@@ -894,8 +937,23 @@ LagrangianDualRelaxationSolver::branchable( void ) const
 {
  std::vector< Index > rank( NumStatVar ,
 			    f_branch_groups.empty() ? 0 : Inf< Index >() );
- if( f_branch_groups.empty() )
+
+ // a continuous variable is never branched upon, whatever its group: a
+ // component may have both kinds (say, a knapsack with continuous items)
+ auto continuous_out = [ & ]() {
+  Index k = 0;
+  for( const auto & sbv : idx_to_var_sbi1 )
+   for( const auto & dv : sbv ) {
+    if( ! dv.second->is_integer() )
+     rank[ k ] = Inf< Index >();
+    ++k;
+    }
+  };
+
+ if( f_branch_groups.empty() ) {
+  continuous_out();
   return( rank );
+  }
 
  // each entry is "name", "name[ i ]" or "name[ i : j ]", blanks being
  // allowed anywhere [see vstrBranchGroups]
@@ -926,13 +984,13 @@ LagrangianDualRelaxationSolver::branchable( void ) const
   entries.push_back( { s.substr( 0 , br ) , lo , hi } );
   }
 
- // the first entry that has each variable of the groups of the sub-Blocks,
- // then the ranks in the order in which PrimalProximalHeur has registered
- // the variables
+ // the first entry that has each variable of the groups of the components
+ // [see intRecursive], then the ranks in the order in which
+ // PrimalProximalHeur has registered the variables
  std::unordered_map< const ColVariable * , Index > first;
  std::vector< bool > named( entries.size() , false );
  std::vector< bool > hit( entries.size() , false );
- for( const auto & sbi : f_Block->get_nested_Blocks() )
+ for( const auto & sbi : v_component )
   for( const auto & group : sbi->get_static_variable_groups() ) {
    if( ! group )
     continue;
@@ -973,6 +1031,7 @@ LagrangianDualRelaxationSolver::branchable( void ) const
    ++k;
    }
 
+ continuous_out();
  return( rank );
 
  }  // end( LagrangianDualRelaxationSolver::branchable )
@@ -1107,8 +1166,7 @@ Change * LagrangianDualRelaxationSolver::apply( Change * change ,
   throw( std::invalid_argument( "LagrangianDualRelaxationSolver::apply: "
 				"the Change is not a LagrangianChange" ) );
 
- ++f_own;
- ScopeExit own( [ this ] { --f_own; } );
+ OwnWindow own( this );
 
  // the next compute() solves the node this Change leads to if it is a
  // forward one, which has a centre, and an undo one leads to none whose
