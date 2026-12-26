@@ -249,6 +249,23 @@ void LagrangianDualSolver::set_Block( Block * block )
  if( ! f_Block )  // that was actually clearing the Block
   return;         // all done
 
+ // a Block refused, or anything else that throws, leaves no part of the
+ // Lagrangian Dual behind and this Solver detached: the destructor and the
+ // next set_Block() find nothing to take apart
+ try {
+  build_LagrDual();
+  }
+ catch( ... ) {
+  cleanup_LagrDual( true );
+  Solver::set_Block( nullptr );
+  throw;
+  }
+ }  // end( LagrangianDualSolver::set_Block )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::build_LagrDual( void )
+{
  // lock the Block - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  
@@ -325,17 +342,15 @@ void LagrangianDualSolver::set_Block( Block * block )
  Index iW2BCfg = 0;  // index in W2BCfg
  
  for( Index i = 0 ; i < f_nsb ; ++i ) {
-  auto sbi = new AbstractBlock;
-  blck_to_idx[ i ].first = sbi;
-  blck_to_idx[ i ].second = i;
-
   Block * csbi;
+  std::unique_ptr< Block > copy;  // the copy, until the LagBFunction has it
   if( iBCopy ) {  // copying the sub-Block
    csbi = sb[ i ]->get_R3_Block( nullptr );  // the copy R3B
    if( ! csbi )
     throw( std::logic_error( "LagrangianDualSolver::set_Block: sub-Block " +
 			     std::to_string( i ) + " has no R3 Block, "
 			     "int_LDSlv_iBCopy cannot be used" ) );
+   copy.reset( csbi );
    // which is the same problem, the weight of its Objective and its
    // constraints weight comprised, and those of its sub-Block at any depth
    // [see below]
@@ -379,14 +394,8 @@ void LagrangianDualSolver::set_Block( Block * block )
   // abstract Variable are generated, since some sub-Block may only appear
   // then, and hence after its BlockConfig-uration
   if( iBCopy ) {
-   try {
-    csbi->generate_abstract_variables();
-    copy_weights( sb[ i ] , csbi );
-    }
-   catch( ... ) {
-    delete csbi;
-    throw;
-    }
+   csbi->generate_abstract_variables();
+   copy_weights( sb[ i ] , csbi );
    }
 
   // the weight of the Block above the component [see v_component_w] goes on
@@ -405,6 +414,24 @@ void LagrangianDualSolver::set_Block( Block * block )
   // after the BlockConfig-uration, in particular for the case where the
   // sub-Block is R3B-copied
   auto lbfi = new LagBFunction( csbi );
+  copy.release();  // a copy is the LagBFunction's
+
+  // surely now the Objective is defined
+  const bool maxi = ( csbi->get_objective()->get_sense() == Objective::eMax );
+  if( ! i )
+   f_max = maxi;
+
+  // the LagBFunction goes at once in the Lagrangian Dual, inside the
+  // Objective of its sub-Block, and in v_LBF, where cleanup_LagrDual()
+  // finds it, with its component, if anything below throws
+  auto sbi = new AbstractBlock;
+  blck_to_idx[ i ].first = sbi;
+  blck_to_idx[ i ].second = i;
+  auto osbi = new FRealObjective( sbi , lbfi );
+  osbi->set_sense( f_max ? Objective::eMin : Objective::eMax , eNoMod );
+  sbi->set_objective( osbi );
+  LagrDual->add_nested_Block( sbi );  // add the sub-Block
+  v_LBF[ i ] = lbfi;
 
   // if the sub-Block are "stealthily stolen" from f_Block rather than
   // copied, reconstruct the link between them and f_Block by setting the
@@ -417,22 +444,13 @@ void LagrangianDualSolver::set_Block( Block * block )
   // LagBFunction in case they need to lock it
   lent.add( lbfi , f_id );
 
-  // surely now the Objective is defined: check that all the senses agree
-  if( ! i )
-   f_max = ( csbi->get_objective()->get_sense() == Objective::eMax );
-  else
-   if( f_max != ( csbi->get_objective()->get_sense() == Objective::eMax ) )
-    throw( std::invalid_argument(
+  // check that all the senses agree
+  if( f_max != maxi )
+   throw( std::invalid_argument(
 	      "LagrangianDualSolver: mixed min/max sub-Block Objective" ) );
 
-  v_LBF[ i ] = lbfi;
   if( f_log )  // the log of the Solver of the sub-Block [see set_log()]
    lbfi->set_inner_log( f_log );
-  auto osbi = new FRealObjective( sbi , lbfi );
-  osbi->set_sense( f_max ? Objective::eMin : Objective::eMax , eNoMod );
-  sbi->set_objective( osbi );
-
-  LagrDual->add_nested_Block( sbi );  // add the sub-Block
 
   }  // end( for( all the sub-Block )
 
@@ -1017,7 +1035,7 @@ void LagrangianDualSolver::set_Block( Block * block )
 
  // and now, finally, all is done
 
- }  // end( LagrangianDualSolver::set_Block )
+ }  // end( LagrangianDualSolver::build_LagrDual )
 
 /*--------------------------------------------------------------------------*/
 
@@ -2066,7 +2084,8 @@ void LagrangianDualSolver::clear_inner_BlockSolverConfig( void )
  // has applied it, and deletes it
  if( LagrDual )
   for( auto lbf : v_LBF )
-   lbf->set_lazy_inner_BlockSolverConfig( nullptr );
+   if( lbf )
+    lbf->set_lazy_inner_BlockSolverConfig( nullptr );
 
  }  // end( LagrangianDualSolver::clear_inner_BlockSolverConfig )
 
@@ -2101,7 +2120,7 @@ void LagrangianDualSolver::clear_inner_BlockConfig( void )
      BCi = c;
    }
 
-  if( BCi ) {  // if an individual BlockSolverConfig is specified
+  if( BCi && ( i < v_LBF.size() ) && v_LBF[ i ] ) {  // if one is specified
    BCi = BCi->clone();                           // clone it
    BCi->clear();                                 // clear it
    BCi->apply( v_LBF[ i ]->get_inner_block() );  // apply it
@@ -2610,8 +2629,9 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
   // of the original sub-Block to its copy and are therefore registered to
   // the former: left there, they would forward the next one to a deleted
   // copy
-  for( Index i = 0 ; i < f_nsb ; ++i )
-   v_component[ i ]->unregister_Solver( v_US[ i ] , true );
+  for( Index i = 0 ; i < v_US.size() ; ++i )
+   if( v_US[ i ] )
+    v_component[ i ]->unregister_Solver( v_US[ i ] , true );
 
   v_US.clear();
   }
@@ -2625,13 +2645,17 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
  // hold_components()]; this must not fail, since it is also what the
  // destructor does, and it does not: a component owned by another entity in
  // this very thread is put back without owning it, as that entity cannot be
- // changing it now
+ // changing it now. A set_Block() that has thrown may have left a part of
+ // the LagBFunction unmade [see set_Block()], whose components never left
+ // their fathers
  if( ! iBCopy ) {
   ComponentsLock locked( f_Block , v_component , f_id );
 
   // remove the sub-Block from the LagBFunction, but do not delete them;
   // rather, re-attach each of them to its original father
-  for( Index i = 0 ; i < f_nsb ; ++i ) {
+  for( Index i = 0 ; i < v_LBF.size() ; ++i ) {
+   if( ! v_LBF[ i ] )
+    continue;
    v_LBF[ i ]->set_inner_block( nullptr , false );
    // reset the f_Block of the LagBFunction
    v_LBF[ i ]->set_f_Block( nullptr );
@@ -2965,7 +2989,10 @@ void LagrangianDualSolver::unclaim_components( void ) noexcept
 void LagrangianDualSolver::weigh_components( bool held )
 {
  for( Index i = 0 ; i < f_nsb ; ++i ) {
-  if( v_component_w[ i ] == 1 )
+  // a component never taken by a LagBFunction keeps its weight [see
+  // cleanup_LagrDual()]
+  if( ( v_component_w[ i ] == 1 ) || ( i >= v_LBF.size() ) ||
+      ( ! v_LBF[ i ] ) )
    continue;
   auto b = v_component[ i ];
   if( held ) {  // the own weight, which may have changed meanwhile, times w

@@ -299,6 +299,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `set_Block()` and the detach, with the sub-`Block` evicted and copied,
   and deletes what it builds in memory)
 
+- a `set_Block()` that throws, as it does for a `Block` it refuses, takes
+  apart what it has made of the Lagrangian Dual, gives the evicted
+  components back to their fathers and leaves the `Solver` without a
+  `Block`: a throw after the first `LagBFunction` and before the last one
+  left null entries in `v_LBF`, on which the destructor called
+  `set_inner_block()`, components under a lost `LagBFunction`, and a copy
+  of a sub-`Block` that the `BlockConfig` of the component refused not
+  deleted; `cleanup_LagrDual()` skips what has not been made
+  (`LagrangianDualSolver_unit_test` refuses a `Block` once part of the
+  `LagBFunction` are made and once all are, and deletes the `Solver`)
+
 - `set_Block()` deletes the default `BlockSolverConfig` and `BlockConfig`
   of the previous `Block` before reading `str_LagBF_BSCfg` and
   `str_LagBF_BCfg` again, which it leaked at each call, and forgets the

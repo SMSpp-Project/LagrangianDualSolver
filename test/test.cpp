@@ -85,7 +85,13 @@
  *   sub-Block evicted and copied, which have to give back all the memory
  *   they take, the LagBFunction, their FRealObjective and the containers
  *   of the Lagrangian variables comprised: operator new is replaced here by
- *   one that counts the live allocations.
+ *   one that counts the live allocations;
+ *
+ * - set_Block() refused before any LagBFunction is made (a sub-Block with
+ *   no R3 Block to copy), once part of them are (a sub-Block of the other
+ *   sense) and once all are (a relaxed cone), which has to leave the
+ *   components with their fathers and the Solver without a Block, and
+ *   deletable without leaving anything behind.
  *
  * The test needs nothing but the core SMS++ and this module; the
  * Configuration files are read from the working directory.
@@ -1432,17 +1438,26 @@ static void test_parameter_indices( void )
 /// made once and for all (e.g., the factories), and has to be the same
 /// after each of two more rounds.
 
-static void test_no_leak_on_set_Block( void )
+/// true if Live counts what the libraries allocate and free: it does not
+/// on a platform where each shared library has its own operator new, nor
+/// under a tool that replaces it in turn (e.g., valgrind)
+
+static bool counts_allocations( void )
 {
- // the count says something only if the libraries allocate and free
- // through the operator new and delete replaced here, which neither a
- // platform where each shared library has its own nor a tool that replaces
- // them in turn (e.g., valgrind) does: there the check is skipped
  const long before = Live.load();
  auto probe = Configuration::deserialize( "LDCfg.txt" );
  const bool counted = ( Live.load() > before );
  delete probe;
- if( ( ! counted ) || ( Live.load() != before ) ) {
+ return( counted && ( Live.load() == before ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// set_Block() twice and the detach give back all that they take, with the
+/// sub-Block evicted and copied
+
+static void test_no_leak_on_set_Block( void )
+{
+ if( ! counts_allocations() ) {
   std::cout << "set_Block() twice and detached: the libraries do not "
 	    << "allocate through the operator new of the test, not counted"
 	    << std::endl;
@@ -1474,6 +1489,77 @@ static void test_no_leak_on_set_Block( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a set_Block() that throws leaves the components with their fathers and
+/// the Solver without a Block, and the Solver and the Block can be deleted:
+/// with the sub-Block evicted, once the LagBFunction of the second
+/// component is made (its sense differs from that of the first) and once
+/// all are made (a relaxed cone); with the sub-Block copied, once all are
+/// made (a relaxed cone) and before any is (a component with no R3 Block)
+
+static void test_throw_in_set_Block( void )
+{
+ const bool counted = counts_allocations();
+ const std::vector< Row > rows = { { 5 , 5 , 1 , 1 } };
+
+ enum { eSenses , eCone , eNoR3 };
+ const char * what[] = { "the senses" , "a cone" , "no R3 Block" };
+ for( bool copy : { false , true } )
+  for( int kind : { copy ? eCone : eSenses , copy ? eNoR3 : eCone } ) {
+   const std::string w = std::string( "set_Block() refused for " ) +
+    what[ kind ] + ", sub-Block " + ( copy ? "copied" : "evicted" );
+
+   auto c = Configuration::deserialize( copy ? "BSPar-copy.txt"
+					      : "BSPar.txt" );
+   auto bsc = dynamic_cast< BlockSolverConfig * >( c );
+   if( ! bsc ) {
+    delete c;
+    check( false , w + ": cannot read the BlockSolverConfig" );
+    continue;
+    }
+
+   auto b = ( copy && ( kind == eCone ) ) ? copy_root( rows )
+                                         : root( rows , false );
+   if( kind == eCone ) {
+    auto soc = new std::vector< SOConeConstraint >( 1 );
+    ( *soc )[ 0 ].set_affine_map( { var_of( b->get_nested_Block( 0 ) ) ,
+				    var_of( b->get_nested_Block( 1 ) ) } ,
+				  { { 0 , 0 , 1 } , { 1 , 1 , 1 } } , 2 , {} ,
+				  eNoMod );
+    b->add_static_constraint( *soc , "soc" );
+    owned( b->get_static_constraint_groups() , soc );
+    }
+   if( kind == eSenses )
+    static_cast< FRealObjective * >(
+     b->get_nested_Block( 1 )->get_objective() )->set_sense(
+						 Objective::eMax , eNoMod );
+
+   const long live = Live.load();
+   auto s = Solver::new_Solver( bsc->get_SolverName( 0 ) );
+   s->set_ComputeConfig( bsc->get_SolverConfigs()[ 0 ] );
+   bool thrown = false;
+   try {
+    s->set_Block( b );
+    }
+   catch( const std::exception & ) {
+    thrown = true;
+    }
+   check( thrown , w + ": the Block is accepted" );
+   check( ! s->get_Block() , w + ": the Solver keeps the Block" );
+   for( Index i = 0 ; i < 2 ; ++i )
+    check( b->get_nested_Block( i )->get_f_Block() == b ,
+	   w + ": component " + std::to_string( i ) +
+	   " is not with its father" );
+   delete s;
+   const long left = Live.load() - live;  // before the message is made
+   check( ( ! counted ) || ( left == 0 ) , w + ": the Solver leaves " +
+	  std::to_string( left ) + " allocations behind" );
+
+   delete b;
+   delete bsc;
+   }
+ }
+
+/*--------------------------------------------------------------------------*/
 /*---------------------------------- MAIN ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -1500,6 +1586,7 @@ int main( void )
   test_lagbf_ccfg();
   test_parameter_indices();
   test_no_leak_on_set_Block();
+  test_throw_in_set_Block();
   }
  catch( const std::exception & e ) {
   std::cout << "FAILED: exception " << e.what() << std::endl;

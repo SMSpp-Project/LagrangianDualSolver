@@ -733,9 +733,12 @@ public:
   *
   * A relaxed constraint with two different finite sides (a ranged one, or
   * an empty one) is not supported [see the class comments], and if \p block
-  * has one set_Block() throws std::invalid_argument; as for the other
-  * conditions on \p block that are checked here, the Lagrangian Dual is
-  * then only partly formed, and this Solver cannot be used on \p block. */
+  * has one set_Block() throws std::invalid_argument, as it does for the
+  * other conditions on \p block that are checked here. Whatever throws,
+  * what has been made of the Lagrangian Dual is taken apart, the evicted
+  * components go back to their fathers and this Solver is left without a
+  * Block, as after set_Block( nullptr ), hence it can be given another one
+  * or be deleted. */
  
  void set_Block( Block * block ) override;
 
@@ -3467,6 +3470,17 @@ FRowConstraint * constraint_with_index( Index i ) {
   * Block. */
 
  void cleanup_LagrDual( bool keepcfg = false );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// builds the Lagrangian Dual of f_Block
+ /** The work of set_Block() with a Block that is not nullptr. Each
+  * LagBFunction is in v_LBF, and in the Objective of its sub-Block of
+  * LagrDual, from when it is made, so that if this throws, which a refused
+  * Block does, cleanup_LagrDual() takes apart what has been made, with the
+  * LagBFunction not made yet null in v_LBF and their components never
+  * taken from their fathers. */
+
+ void build_LagrDual( void );
 
 /*--------------------------------------------------------------------------*/
 
