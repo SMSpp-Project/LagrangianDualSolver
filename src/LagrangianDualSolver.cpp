@@ -178,11 +178,17 @@ namespace {
 // for an owner in another thread, and refuses only when \p root, or one of
 // its sub-Block, is owned by another entity in this very thread, which
 // therefore cannot be changing it now: then each component is owned in
-// turn, unless \p id or another entity in this thread owns it already. The
-// components are in the order of a pre-visit of the sub-Block of \p root
-// [see decompose()], the one in which Block::lock() owns them: waiting for
-// one of them holding those before it, as Block::lock() does too, cannot
-// close a cycle with an entity that locks any Block of the tree
+// turn, unless \p id or another entity in this thread owns it already,
+// waiting for one of them while holding those before it, as Block::lock()
+// does too. The components are in the order of a pre-visit of the sub-Block
+// of \p root [see decompose()]; this cannot deadlock if they form a
+// tree under \p root and no other father takes them in another order, as
+// then every sweep of Block::lock() takes them in that order. A component
+// with several fathers (one that a MasterProblemBlock or a LagBFunction
+// also lists, in an order of its own) leaves no order common to all the
+// sweeps; claim_components() keeps another LagrangianDualSolver off the
+// same components, not off components that overlap without being equal,
+// and the general case is that of the Block with several fathers
 class ComponentsLock {
  public:
  ComponentsLock( Block * root , const std::vector< Block * > & comp ,
