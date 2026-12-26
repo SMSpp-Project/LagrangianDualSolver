@@ -89,7 +89,8 @@
  *
  * - set_Block() refused before any LagBFunction is made (a sub-Block with
  *   no R3 Block to copy), once part of them are (a sub-Block of the other
- *   sense) and once all are (a relaxed cone), which has to leave the
+ *   sense, or the second one with no R3 Block) and once all are (a relaxed
+ *   cone), with the sub-Block evicted and copied, which has to leave the
  *   components with their fathers and the Solver without a Block, and
  *   deletable without leaving anything behind.
  *
@@ -179,9 +180,11 @@ static std::atomic< long > Live{ 0 };
 /*------------------------ REPLACEMENT operator new ------------------------*/
 /*--------------------------------------------------------------------------*/
 /// operator new and operator delete count the live allocations in Live; the
-/// array, nothrow and sized forms of the standard library go through these
+/// array, nothrow and sized forms of the standard library go through these,
+/// and they are not inlined, so that a tool that replaces them in turn
+/// (e.g., valgrind) sees every allocation and deallocation of this file
 
-void * operator new( std::size_t size )
+[[gnu::noinline]] void * operator new( std::size_t size )
 {
  if( auto p = std::malloc( size ? size : 1 ) ) {
   ++Live;
@@ -190,7 +193,7 @@ void * operator new( std::size_t size )
  throw( std::bad_alloc() );
  }
 
-void operator delete( void * p ) noexcept
+[[gnu::noinline]] void operator delete( void * p ) noexcept
 {
  if( p ) {
   --Live;
@@ -1494,17 +1497,21 @@ static void test_no_leak_on_set_Block( void )
 /// with the sub-Block evicted, once the LagBFunction of the second
 /// component is made (its sense differs from that of the first) and once
 /// all are made (a relaxed cone); with the sub-Block copied, once all are
-/// made (a relaxed cone) and before any is (a component with no R3 Block)
+/// made (a relaxed cone), before any is (the first component has no R3
+/// Block) and once the first one is (the second component has none)
 
 static void test_throw_in_set_Block( void )
 {
  const bool counted = counts_allocations();
  const std::vector< Row > rows = { { 5 , 5 , 1 , 1 } };
 
- enum { eSenses , eCone , eNoR3 };
- const char * what[] = { "the senses" , "a cone" , "no R3 Block" };
+ enum { eSenses , eCone , eNoR3 , eNoR3Second };
+ const char * what[] = { "the senses" , "a cone" , "no R3 Block" ,
+			 "no R3 Block of the second" };
+ const std::vector< std::vector< int > > kinds = {
+  { eSenses , eCone } , { eCone , eNoR3 , eNoR3Second } };
  for( bool copy : { false , true } )
-  for( int kind : { copy ? eCone : eSenses , copy ? eNoR3 : eCone } ) {
+  for( int kind : kinds[ copy ] ) {
    const std::string w = std::string( "set_Block() refused for " ) +
     what[ kind ] + ", sub-Block " + ( copy ? "copied" : "evicted" );
 
@@ -1517,8 +1524,22 @@ static void test_throw_in_set_Block( void )
     continue;
     }
 
-   auto b = ( copy && ( kind == eCone ) ) ? copy_root( rows )
-                                         : root( rows , false );
+   AbstractBlock * b;
+   if( kind == eNoR3Second ) {  // a CopyComponent, then one with no R3 Block
+    b = new OwnBlock();
+    b->add_nested_Block( new CopyComponent( 1 ) );
+    b->add_nested_Block( component( 2 , false ) );
+    auto l = new std::vector< FRowConstraint >( rows.size() );
+    for( Index i = 0 ; i < rows.size() ; ++i )
+     set_row( ( *l )[ i ] , rows[ i ] , b->get_nested_Block( 0 ) ,
+	      b->get_nested_Block( 1 ) );
+    b->add_static_constraint( *l , "link" );
+    owned( b->get_static_constraint_groups() , l );
+    empty_objective( b , false );
+    }
+   else
+    b = ( copy && ( kind == eCone ) ) ? copy_root( rows )
+                                      : root( rows , false );
    if( kind == eCone ) {
     auto soc = new std::vector< SOConeConstraint >( 1 );
     ( *soc )[ 0 ].set_affine_map( { var_of( b->get_nested_Block( 0 ) ) ,

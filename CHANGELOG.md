@@ -304,11 +304,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   components back to their fathers and leaves the `Solver` without a
   `Block`: a throw after the first `LagBFunction` and before the last one
   left null entries in `v_LBF`, on which the destructor called
-  `set_inner_block()`, components under a lost `LagBFunction`, and a copy
-  of a sub-`Block` that the `BlockConfig` of the component refused not
-  deleted; `cleanup_LagrDual()` skips what has not been made
-  (`LagrangianDualSolver_unit_test` refuses a `Block` once part of the
-  `LagBFunction` are made and once all are, and deletes the `Solver`)
+  `set_inner_block()` and `set_lazy_inner_BlockSolverConfig()`, and
+  components under a lost `LagBFunction`, with the sub-`Block` of the
+  Lagrangian Dual of the failing component lost too; with the sub-`Block`
+  copied, any throw before the `UpdateSolver` are made had the destructor
+  read an empty `v_US`, and a copy that the `BlockConfig` of its component
+  refused was not deleted; `cleanup_LagrDual()` skips what has not been
+  made (`LagrangianDualSolver_unit_test` refuses a `Block` before any
+  `LagBFunction` is made, once part of them are and once all are, with the
+  sub-`Block` evicted and copied, and deletes the `Solver`)
+
+- `cleanup_LagrDual()` gives back the claim on the components that
+  `hold_components()` adds also when what puts the components back throws:
+  the claim stayed, and the next claims of the `Solver` registered nothing
 
 - `set_Block()` deletes the default `BlockSolverConfig` and `BlockConfig`
   of the previous `Block` before reading `str_LagBF_BSCfg` and

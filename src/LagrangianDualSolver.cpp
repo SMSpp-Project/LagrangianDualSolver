@@ -2601,6 +2601,14 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
  // fathers for good, hence nothing is held any longer
  if( ! v_held.empty() ) {
   hold_components();
+  // the claim that hold_components() adds is given back however this is
+  // left, that of the ComponentClaim above staying: an exception from
+  // below would otherwise leave this Solver claiming the components, and
+  // its next claims would register nothing [see claim_components()]
+  struct HoldClaim {
+   LagrangianDualSolver & lds;
+   ~HoldClaim() { lds.unclaim_components(); }
+   } hold_claim{ *this };
   // suspended inner Solver are registered again, so that the
   // BlockSolverConfig that registered them deletes them [see
   // clear_inner_BlockSolverConfig()], with the components held as when
@@ -2618,7 +2626,6 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
   v_suspended.clear();
   f_comp_index.clear();
   f_held = 0;
-  unclaim_components();  // that of hold_components(), the above staying
   }
 
  // first detach the inner Solver
