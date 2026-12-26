@@ -3114,17 +3114,22 @@ double LagrangianDualSolver::box_bound( void )
    return( none );
   // only attached to ib for this compute(), not registered: registering it
   // would make the Solver of the LagBFunction look like a new one to it
-  // [see Block::get_Solver_version()], and it needs no Modification
+  // [see Block::get_Solver_version()], and it needs no Modification; it
+  // has the identity of this Solver, which may own ib, since its compute()
+  // lock()s the Block unless its identity owns it already
   f_box->set_Block( ib );
+  f_box->set_id( f_id );
   double v;
   try {
    f_box->compute();
    v = f_box->get_opposite_value();
    }
   catch( ... ) {
+   f_box->set_id();
    f_box->set_Block( nullptr );
    throw;
    }
+  f_box->set_id();
   f_box->set_Block( nullptr );
   if( std::abs( v ) == Inf< double >() )
    return( none );

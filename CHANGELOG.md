@@ -284,6 +284,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the `BoxSolver` by which `box_bound()` bounds the value of each
+  component has the identity of the `LagrangianDualSolver` (or the one lent
+  to it), which may own the component, since `BoxSolver::compute()` now
+  `lock()`s its `Block` unless its identity owns it: without it, the bound
+  of a `PrimalProximalHeur` on a `Block` owned by the entity whose identity
+  is lent to it found the component locked
+  (`test_copy_weights.cpp`, case "identity lent")
+
 - `PrimalProximalHeur`, and hence `LagrangianDualRelaxationSolver`, hands
   the `Modification` it processes to `LagrangianDualSolver` as well, which
   it did not do whenever there are static binary `Variable` (i.e., the
