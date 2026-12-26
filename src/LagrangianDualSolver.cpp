@@ -259,6 +259,10 @@ void LagrangianDualSolver::set_Block( Block * block )
   throw( std::runtime_error(
                        "LagrangianDualSolver: unable to lock the Block" ) );
 
+ // the identity lent to the LagBFunction while the Block is locked [see
+ // below], taken back however this method is left
+ Solver::LentId lent;
+
  // create the Lagrangian Dual and its sub-Block- - - - - - - - - - - - - - - 
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // start right away to construct the Lagrangian Dual Block, even before
@@ -406,9 +410,9 @@ void LagrangianDualSolver::set_Block( Block * block )
   if( ! iBCopy )
    lbfi->set_f_Block( f_Block );
 
-  // since the Block is locked by f_if, lend the same identity to the
+  // since the Block is locked by f_id, lend the same identity to the
   // LagBFunction in case they need to lock it
-  lbfi->set_id( f_id );
+  lent.add( lbfi , f_id );
 
   // surely now the Objective is defined: check that all the senses agree
   if( ! i )
@@ -799,8 +803,7 @@ void LagrangianDualSolver::set_Block( Block * block )
 
  // since the Block is going to be unlock()-ed, retire the identity from the
  // LagBFunctions
- for( auto lbf : v_LBF )
-  lbf->set_id();
+ lent.give_back();
 
  lck.unlock();
 
@@ -3103,18 +3106,16 @@ double LagrangianDualSolver::box_bound( void )
   // has the identity of this Solver, which may own ib, since its compute()
   // lock()s the Block unless its identity owns it already
   f_box->set_Block( ib );
-  f_box->set_id( f_id );
   double v;
   try {
+   Solver::LentId lent( f_box , f_id );
    f_box->compute();
    v = f_box->get_opposite_value();
    }
   catch( ... ) {
-   f_box->set_id();
    f_box->set_Block( nullptr );
    throw;
    }
-  f_box->set_id();
   f_box->set_Block( nullptr );
   if( std::abs( v ) == Inf< double >() )
    return( none );

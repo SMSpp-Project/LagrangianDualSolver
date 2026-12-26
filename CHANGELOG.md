@@ -147,6 +147,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the identity lent to the `BoxSolver` of `box_bound()`, and that lent to
+  the `LagBFunction` while `set_Block()` holds the `Block`, are lent, and
+  given back, by `Solver::LentId`, the latter also when an exception leaves
+
 - the protected type `LagrangianDualSolver::ModLock` is gone: the active
   locks on the queue of the `Modification`, also those of
   `PrimalProximalHeur`, are taken by the `FlagLock` of SMS++, which does the
