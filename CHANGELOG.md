@@ -299,6 +299,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is lent to it found the component locked
   (`test_copy_weights.cpp`, case "identity lent")
 
+- `PrimalProximalHeur` writes the proximal term, takes it off and writes
+  the true costs in the `Objective` of the components, and moves the
+  `LagBFunction` from their father and back, with the components owned
+  (`ComponentsLock`, now a protected type of `LagrangianDualSolver`): it
+  locked `f_Block` only while processing the `Modification`, so that
+  another thread could change, or read, a component meanwhile; and
+  `LagrangianDualSolver::compute()` locks the components again, after the
+  inner `Solver`, before their `LagBFunction` give them back their
+  original costs, rather than after
+
 - `PrimalProximalHeur`, and hence `LagrangianDualRelaxationSolver`, hands
   the `Modification` it processes to `LagrangianDualSolver` as well, which
   it did not do whenever there are static binary `Variable` (i.e., the

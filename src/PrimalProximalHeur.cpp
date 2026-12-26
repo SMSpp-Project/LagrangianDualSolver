@@ -930,6 +930,7 @@ int PrimalProximalHeur::compute( bool changedvars )
  // get back the original ones) and the inner Solver gets back its cutoffs
  // and time limit; on the way out with no exception, all this is done below
  ScopeExit undo( [ & ]() {
+  ComponentsLock locked( f_Block , v_component , f_id );
   remove_penalty_terms();
   if( ! iBCopy )
    for( auto lbf : v_LBF )
@@ -1347,9 +1348,11 @@ int PrimalProximalHeur::compute( bool changedvars )
 
  // if the inner Block is not an R3B-copy, restore the original inner
  // objectives "as if nothing had happened"
- if( ! iBCopy )
+ if( ! iBCopy ) {
+  ComponentsLock locked( f_Block , v_component , f_id );
   for( auto lbf : v_LBF )
    lbf->cleanup_inner_objective();
+  }
  undo.release();
 
  // since the inner Solver solves the dual of the original Block, swap
@@ -1973,6 +1976,9 @@ bool PrimalProximalHeur::solve_restricted( const std::string & bsc ,
  // the true costs, written over the proximal term, are for the LagBFunction
  // only, as the term itself [see ProximalUnseen]
  {
+  // the components are written, and the father of the LagBFunction
+  // changed, with the components owned [see ComponentsLock]
+  ComponentsLock locked( f_Block , v_component , f_id );
   ProximalUnseen unseen( v_LBF , f_Block , ! iBCopy );
   Index index = 0;
 
@@ -2508,6 +2514,9 @@ void PrimalProximalHeur::add_penalty_terms( void )
  // update is bundled inside an Observer channel so all the Modification land
  // atomically as one GroupModification.
 
+ // the components are written, and the father of the LagBFunction
+ // changed, with the components owned [see ComponentsLock]
+ ComponentsLock locked( f_Block , v_component , f_id );
  ProximalUnseen unseen( v_LBF , f_Block , ! iBCopy );
 
  Index pos   = 0;
@@ -2591,6 +2600,9 @@ void PrimalProximalHeur::remove_penalty_terms( void )
  // dictionaries built in initialize(). Bundled inside an Observer channel
  // like add_penalty_terms().
 
+ // the components are written, and the father of the LagBFunction
+ // changed, with the components owned [see ComponentsLock]
+ ComponentsLock locked( f_Block , v_component , f_id );
  ProximalUnseen unseen( v_LBF , f_Block , ! iBCopy );
 
  Index index = 0;

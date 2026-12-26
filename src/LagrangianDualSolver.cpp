@@ -44,6 +44,8 @@
 
 #include <condition_variable>
 
+#include <exception>
+
 #include <memory>
 
 #include <mutex>
@@ -172,47 +174,6 @@ static const char * row_kind_name( unsigned char kind )
 /*--------------------------------------------------------------------------*/
 
 namespace {
-
-// owns for \p id, for the lifetime of the object, \p root, which includes
-// the components \p comp, unless \p id owns it already; Block::lock() waits
-// for an owner in another thread, and refuses only when \p root, or one of
-// its sub-Block, is owned by another entity in this very thread, which
-// therefore cannot be changing it now: then each component is owned in
-// turn, unless \p id or another entity in this thread owns it already,
-// waiting for one of them while holding those before it, as Block::lock()
-// does too. The components are in the order of a pre-visit of the sub-Block
-// of \p root [see decompose()]; this cannot deadlock if they form a
-// tree under \p root and no other father takes them in another order, as
-// then every sweep of Block::lock() takes them in that order. A component
-// with several fathers (one that a MasterProblemBlock or a LagBFunction
-// also lists, in an order of its own) leaves no order common to all the
-// sweeps; claim_components() keeps another LagrangianDualSolver off the
-// same components, not off components that overlap without being equal,
-// and the general case is that of the Block with several fathers
-class ComponentsLock {
- public:
- ComponentsLock( Block * root , const std::vector< Block * > & comp ,
-                 void * id ) : f_id( id ) {
-  if( root->is_owned_by( id ) )
-   return;
-  if( root->lock( id ) ) {
-   f_locked.push_back( root );
-   return;
-   }
-  for( auto c : comp )
-   if( ( ! c->is_owned_by( id ) ) && c->lock( id ) )
-    f_locked.push_back( c );
-  }
- ~ComponentsLock() {
-  for( auto b : f_locked )
-   b->unlock( f_id );
-  }
- ComponentsLock( const ComponentsLock & ) = delete;
- ComponentsLock & operator=( const ComponentsLock & ) = delete;
- private:
- void * f_id;
- std::vector< Block * > f_locked;
- };
 
 // unlocks \p block, unless nullptr, for \p id when it goes; a component
 // that ComponentUnlock could not lock again, which some other entity of this
@@ -1426,6 +1387,15 @@ int LagrangianDualSolver::compute( bool changedvars )
   res = InnerSolver->compute( changedvars );
   }
  catch( ... ) {
+  // the components are locked again before their objective is written: a
+  // component it cannot lock nests the exception, which is thrown after
+  std::exception_ptr relock;
+  try {
+   unlocked.relock();
+   }
+  catch( ... ) {
+   relock = std::current_exception();
+   }
   if( ! iBCopy )
    try {
     for( auto lbf : v_LBF )
@@ -1433,8 +1403,20 @@ int LagrangianDualSolver::compute( bool changedvars )
     record_inner_Solvers( before );
     }
    catch( ... ) {}  // the first exception is the one that tells what failed
-  unlocked.relock();  // a component it cannot lock nests the exception
+  if( relock )
+   std::rethrow_exception( relock );
   throw;
+  }
+
+ // the components are locked again before their objective is written back
+ // [see LagBFunction::cleanup_inner_objective()]; one that cannot be is
+ // said after
+ std::exception_ptr relock;
+ try {
+  unlocked.relock();
+  }
+ catch( ... ) {
+  relock = std::current_exception();
   }
 
  if( ! iBCopy )
@@ -1450,6 +1432,9 @@ int LagrangianDualSolver::compute( bool changedvars )
     us->inhibit_Modification( false );
     */
   }
+
+ if( relock )
+  std::rethrow_exception( relock );
 
  // because the inner Solver is solving the dual of the original Block,
  // the unbounded an unfeasible return states have to be exchanged
