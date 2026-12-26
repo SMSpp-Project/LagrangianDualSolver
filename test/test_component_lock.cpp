@@ -31,6 +31,12 @@
  * nested in its own. These checks are deterministic, all of them running in
  * one thread.
  *
+ * First of all, and also when Gurobi is not there, ComponentsLock alone:
+ * with a component read-locked by this thread its constructor has to throw
+ * and release the other components, while with a component owned for
+ * writing by another entity of this thread it leaves that one to its owner
+ * and owns the others.
+ *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
@@ -59,6 +65,8 @@
 #include "FRealObjective.h"
 
 #include "FRowConstraint.h"
+
+#include "LagrangianDualSolver.h"
 
 #include "LinearFunction.h"
 
@@ -254,14 +262,87 @@ static int check_relock( const Problem & pb , CDASolver * solver ,
  }
 
 /*--------------------------------------------------------------------------*/
+/// ComponentsLock with a component that Block::lock() refuses
+
+struct Probe : public LagrangianDualSolver {
+ using LagrangianDualSolver::ComponentsLock;
+ };
+
+static int check_components_lock( void )
+{
+ int failures = 0;
+ AbstractBlock root;
+ auto c0 = new AbstractBlock( & root );
+ auto c1 = new AbstractBlock( & root );
+ root.add_nested_Block( c0 );
+ root.add_nested_Block( c1 );
+ const std::vector< Block * > comp = { c0 , c1 };
+ int id , other;
+
+ // c0 read-locked by this thread: no writing under the readers
+ if( ! c0->read_lock() ) {
+  std::cout << "read_lock() of a free Block failed" << std::endl;
+  return( 1 );
+  }
+ bool thrown = false;
+ try {
+  Probe::ComponentsLock locked( & root , comp , & id );
+  }
+ catch( const std::logic_error & e ) {
+  thrown = says( e , "read-locked" );
+  }
+ c0->read_unlock();
+ if( ! thrown ) {
+  std::cout << "ComponentsLock owned the components with one of them "
+	    << "read-locked by this thread" << std::endl;
+  ++failures;
+  }
+ if( c1->is_owned_by( & id ) ) {
+  std::cout << "ComponentsLock threw keeping a component" << std::endl;
+  ++failures;
+  }
+
+ // c0 owned for writing by another entity of this thread
+ if( ! c0->lock( & other ) ) {
+  std::cout << "lock() of a free Block failed" << std::endl;
+  return( failures + 1 );
+  }
+ try {
+  Probe::ComponentsLock locked( & root , comp , & id );
+  if( ( ! c1->is_owned_by( & id ) ) || ( ! c0->is_owned_by( & other ) ) ) {
+   std::cout << "ComponentsLock did not own the free component, or took "
+	     << "the one of another owner" << std::endl;
+   ++failures;
+   }
+  }
+ catch( const std::exception & e ) {
+  std::cout << "ComponentsLock threw with a component owned by another "
+	    << "entity of this thread: " << e.what() << std::endl;
+  ++failures;
+  }
+ c0->unlock( & other );
+ if( c1->is_owned_by( & id ) ) {
+  std::cout << "ComponentsLock did not release a component" << std::endl;
+  ++failures;
+  }
+
+ if( ! failures )
+  std::cout << "ComponentsLock with a refused component: OK" << std::endl;
+ return( failures );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( void )
 {
+ // ComponentsLock alone needs no MILP solver
+ const int lock_failures = check_components_lock();
+
  // the master problem and the components are Gurobi's [see BSPar-sol.txt]
  if( ! Solver::has_Solver( "GRBMILPSolver" ) ) {
-  std::cout << "GRBMILPSolver is not in this build: nothing to do"
+  std::cout << "GRBMILPSolver is not in this build: nothing else to do"
             << std::endl;
-  return( 77 );
+  return( lock_failures ? 1 : 77 );
   }
 
  auto bsc = dynamic_cast< BlockSolverConfig * >(
@@ -276,7 +357,7 @@ int main( void )
  auto solver = static_cast< CDASolver * >(
                                 pb.root->get_registered_solvers().front() );
 
- int failures = 0;
+ int failures = lock_failures;
  const int status = solver->compute();
  if( ( status != Solver::kOK ) || ( std::abs( solver->get_lb() - Q ) > 1e-6 )
      ) {

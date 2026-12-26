@@ -299,6 +299,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is lent to it found the component locked
   (`test_copy_weights.cpp`, case "identity lent")
 
+- `ComponentsLock`, which owns the components one by one when
+  `Block::lock()` refuses the root, throws `std::logic_error`, releasing
+  what it took, on a component that `Block::lock()` refuses because this
+  thread read-locks it, instead of going on and writing it while readers
+  of other threads may be reading it; a component owned for writing by
+  another entity of this thread is still left to it, as that one is not
+  running; `component_lock_test` checks both
+
 - `PrimalProximalHeur` writes the proximal term, takes it off and writes
   the true costs in the `Objective` of the components, and moves the
   `LagBFunction` from their father and back, with the components owned

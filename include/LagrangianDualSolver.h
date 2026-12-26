@@ -50,6 +50,8 @@
 
 #include <limits>
 
+#include <stdexcept>
+
 #include <unordered_map>
 
 /*--------------------------------------------------------------------------*/
@@ -2317,7 +2319,10 @@ public:
   * its own) leaves no order common to all the sweeps; claim_components() keeps
   * another LagrangianDualSolver off the same components, not off components
   * that overlap without being equal, and the general case is that of the Block
-  * with several fathers. */
+  * with several fathers. A component that Block::lock() refuses because
+  * this thread read-locks it, and possibly readers of other threads with
+  * it, is not written: the constructor throws std::logic_error, having
+  * released what it took. */
 
  class ComponentsLock {
   public:
@@ -2329,17 +2334,33 @@ public:
     f_locked.push_back( root );
     return;
     }
-   for( auto c : comp )
-    if( ( ! c->is_owned_by( id ) ) && c->lock( id ) )
+   for( auto c : comp ) {
+    if( c->is_owned_by( id ) )
+     continue;
+    if( c->lock( id ) ) {
      f_locked.push_back( c );
+     continue;
+     }
+    // refused: either an entity of this thread owns c (or a sub-Block of
+    // it), and then it is not running now, or this thread read-locks it,
+    // and then readers of other threads may be reading it as well
+    if( c->read_lock() ) {
+     c->read_unlock();
+     release();
+     throw( std::logic_error( "LagrangianDualSolver::ComponentsLock: a "
+			      "component is read-locked by this thread" ) );
+     }
+    }
    }
-  ~ComponentsLock() {
-   for( auto b : f_locked )
-    b->unlock( f_id );
-   }
+  ~ComponentsLock() { release(); }
   ComponentsLock( const ComponentsLock & ) = delete;
   ComponentsLock & operator=( const ComponentsLock & ) = delete;
   private:
+  void release( void ) {
+   for( auto b : f_locked )
+    b->unlock( f_id );
+   f_locked.clear();
+   }
   void * f_id;
   std::vector< Block * > f_locked;
   };
