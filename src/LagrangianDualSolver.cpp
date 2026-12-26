@@ -297,7 +297,10 @@ void LagrangianDualSolver::set_Block( Block * block )
  for( Index i = 0 ; i < f_nsb ; ++i )
   v_father[ i ] = sb[ i ]->get_f_Block();
 
- // create the default BlockConfig
+ // create the default BlockConfig, dropping that of the previous Block, if
+ // any, which only this object has [see clear_inner_BlockConfig()]
+ delete f_DBCfg;
+ f_DBCfg = nullptr;
  if( ! LagBF_BCfg.empty() ) {
   auto c = Configuration::deserialize( LagBF_BCfg );
   f_DBCfg = dynamic_cast< BlockConfig * >( c );
@@ -809,7 +812,14 @@ void LagrangianDualSolver::set_Block( Block * block )
 
  // BlockSolverConfig-ure the individual inner Block - - - - - - - - - - - - -
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
- // create the default BlockSolverConfig
+ // create the default BlockSolverConfig, dropping that of the previous
+ // Block, if any, which only this object has (the LagBFunction got clones of
+ // it) and which str_LagBF_BSCfg may have changed since, also from a "meta"
+ // one to a plain one or the other way round
+ delete f_DBSCfg;
+ f_DBSCfg = nullptr;
+ delete f_DBSCfg_map;
+ f_DBSCfg_map = nullptr;
  if( ! LagBF_BSCfg.empty() ) {
   auto c = Configuration::deserialize( LagBF_BSCfg );
   f_DBSCfg = dynamic_cast< BlockSolverConfig * >( c );
@@ -1112,6 +1122,8 @@ void LagrangianDualSolver::set_par( idx_type par , std::string && value )
    if( ISName != tval ) {
     ISName = tval;
     unregister_inner_Solver();
+    delete InnerSolver;  // owned, as in guts_of_destructor()
+    InnerSolver = nullptr;
     auto ts = new_Solver( ISName );
     InnerSolver = dynamic_cast< CDASolver * >( ts );
     if( ! InnerSolver ) {
@@ -3139,13 +3151,21 @@ void LagrangianDualSolver::guts_of_destructor( void )
  delete f_box;
  f_box = nullptr;
 
+ delete f_BCfg;
+ f_BCfg = nullptr;
+ delete f_BSCfg;
+ f_BSCfg = nullptr;
  delete f_DBSCfg;
+ f_DBSCfg = nullptr;
  delete f_DBSCfg_map;  // mutually exclusive with f_DBSCfg (one is nullptr)
+ f_DBSCfg_map = nullptr;
  delete f_LagBF_CCfg;
  f_LagBF_CCfg = nullptr;
  delete f_DBCfg;
+ f_DBCfg = nullptr;
  for( auto Ci : v_Cfg )
   delete Ci;
+ v_Cfg.clear();
 
  }  // end( LagrangianDualSolver:guts_of_destructor )
 

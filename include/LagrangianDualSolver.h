@@ -681,8 +681,13 @@ public:
 
 /*--------------------------------------------------------------------------*/
  /// destructor: cleanly detaches the LagrangianDualSolver from the Block
+ /** Then deletes what it owns: the inner Solver, the BoxSolver of
+  * box_bound() and the Configuration it has read or been given. */
 
- virtual ~LagrangianDualSolver() { set_Block( nullptr ); }
+ virtual ~LagrangianDualSolver() {
+  set_Block( nullptr );
+  guts_of_destructor();
+  }
 
 /** @} ---------------------------------------------------------------------*/
 /*-------------------------- OTHER INITIALIZATIONS -------------------------*/
@@ -2885,9 +2890,16 @@ FRowConstraint * constraint_with_index( Index i ) {
 
  BlockSolverConfig * f_BSCfg;   ///< the BlockSolverConfig for LagrDual
 
- BlockConfig * f_DBCfg;      ///< the default individual BlockConfig
+ /// the default individual BlockConfig
+ /** Read from str_LagBF_BCfg at each set_Block(), the one of the previous
+  * set_Block() being deleted first. */
+ BlockConfig * f_DBCfg;
 
- BlockSolverConfig * f_DBSCfg;   ///< the default individual BlockSolverConfig
+ /// the default individual BlockSolverConfig
+ /** Read from str_LagBF_BSCfg at each set_Block(), the one of the previous
+  * set_Block() (or f_DBSCfg_map) being deleted first; the LagBFunction get
+  * clones of it, never this object. */
+ BlockSolverConfig * f_DBSCfg;
 
  /// "meta" form of the default individual BlockSolverConfig
  /** If str_LagBF_BSCfg points to a meta BlockSolverConfig (a

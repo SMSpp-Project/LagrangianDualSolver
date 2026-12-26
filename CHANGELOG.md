@@ -288,6 +288,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `set_Block()` deletes the default `BlockSolverConfig` and `BlockConfig`
+  of the previous `Block` before reading `str_LagBF_BSCfg` and
+  `str_LagBF_BCfg` again, which it leaked at each call, and forgets the
+  "meta" `BlockSolverConfig` too, which it kept using after
+  `str_LagBF_BSCfg` had become a plain one; the `LagBFunction` have clones
+  of them, never these objects (`LagrangianDualSolver_unit_test`, with
+  `BSPar-reread.txt`, `LDCfg-meta.txt`, `LDCfg-plain.txt`,
+  `InnerBSCfg-meta.txt` and `InnerBSCfg-count.txt`)
+
+- the destructor deletes what `LagrangianDualSolver` owns (the inner
+  `Solver`, the `BoxSolver` of `box_bound()`, the `BlockConfig` and
+  `BlockSolverConfig` of the Lagrangian Dual and of its sub-`Block`, the
+  `ComputeConfig` of `str_LagBF_CCfg`, the `Configuration` of
+  `vstr_LDSl_Cfg`): it only detached the `Solver`, and
+  `guts_of_destructor()`, which deletes them, was never called; a new
+  `str_LDSlv_ISName` deletes the inner `Solver` it replaces, which was
+  only unregistered
+
 - `compute()` of `PrimalProximalHeur` and of
   `LagrangianDualRelaxationSolver` hold the mutex of the `Solver` from
   their start (the former took it only for the proximal iterations, the

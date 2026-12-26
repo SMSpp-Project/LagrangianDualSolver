@@ -1,0 +1,23 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - -  InnerBSCfg-meta.txt  - - - - - - - - - - - - - -
+#
+# The "meta" BlockSolverConfig of LDCfg-meta.txt: a map from a Block
+# classname() to the BlockSolverConfig of the inner Block of the
+# LagBFunction of that class, whose only entry is for a class that the
+# components of test_default_BSCfg_reread() in test.cpp are not, so that
+# none of their LagBFunction gets a BlockSolverConfig.
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+# a "meta"-BlockSolverConfig , i.e., a map classname --> its
+# BlockSolverConfig
+SimpleConfiguration<std::map<std::string,Configuration*>>
+
+1  # the number of elements in the map
+
+NoSuchBlock  *InnerBSCfg-count.txt
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - -  END InnerBSCfg-meta.txt  - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

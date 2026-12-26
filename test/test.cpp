@@ -72,7 +72,14 @@
  * - the sub-Block copied (int_LDSlv_iBCopy 1), each of which has the
  *   UpdateSolver that forwards its Modification to its copy as long as the
  *   Solver is attached, and no Solver after it is detached, so that a
- *   change of a sub-Block reaches no deleted copy.
+ *   change of a sub-Block reaches no deleted copy;
+ *
+ * - str_LagBF_BSCfg read again at each set_Block(): attached again with the
+ *   same file, the LagrangianDualSolver has to keep one copy of its default
+ *   BlockSolverConfig, deleting that of the previous Block, and with a
+ *   plain BlockSolverConfig in place of a "meta" one it has to give it to
+ *   every LagBFunction, which the "meta" one gave to none (BSPar-reread.txt,
+ *   LDCfg-plain.txt).
  *
  * The test needs nothing but the core SMS++ and this module; the
  * Configuration files are read from the working directory.
@@ -233,6 +240,31 @@ class ProbeCDASolver : public CDASolver {
  };
 
 SMSpp_insert_in_factory_cpp_0( ProbeCDASolver );
+
+/*--------------------------------------------------------------------------*/
+/*----------------------------- CLASS CountCfg -----------------------------*/
+/*--------------------------------------------------------------------------*/
+/// a SimpleConfiguration< int > that counts how many of its kind are alive,
+/// the "extra" Configuration of InnerBSCfg-count.txt
+
+class CountCfg : public SimpleConfiguration< int > {
+ public:
+ static inline int alive = 0;
+
+ CountCfg( void ) : SimpleConfiguration< int >() { ++alive; }
+
+ explicit CountCfg( int v ) : SimpleConfiguration< int >( v ) { ++alive; }
+
+ ~CountCfg() override { --alive; }
+
+ [[nodiscard]] CountCfg * clone( void ) const override {
+  return( new CountCfg( f_value ) );
+  }
+
+ SMSpp_insert_in_factory_h;
+ };
+
+SMSpp_insert_in_factory_cpp_0( CountCfg );
 
 /*--------------------------------------------------------------------------*/
 /*------------------------------ FUNCTIONS ---------------------------------*/
@@ -999,6 +1031,71 @@ static void test_copy_detach( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// str_LagBF_BSCfg is read again at each set_Block(): the LagrangianDualSolver
+/// of BSPar-reread.txt, with the "meta" InnerBSCfg-meta.txt that matches no
+/// component, is detached and attached again, after which it has to keep one
+/// copy of it, not two; detached, given the plain InnerBSCfg-count.txt by
+/// LDCfg-plain.txt and attached again, each LagBFunction has to have a clone
+/// of it besides its own copy, and none once the Solver is gone. The copies
+/// are counted by the CountCfg inside InnerBSCfg-count.txt.
+
+static void test_default_BSCfg_reread( void )
+{
+ auto b = root( { { 5 , 5 , 1 , 1 } } , false );
+ const int alive = CountCfg::alive;
+ auto bsc = attach( b , "BSPar-reread.txt" );
+ auto lds = static_cast< LagrangianDualSolver * >(
+				       b->get_registered_solvers().front() );
+
+ // the LagBFunction that have a BlockSolverConfig still to be applied
+ auto pending = [ & ]( void ) {
+  Index n = 0;
+  for( auto sb : lds->get_inner_Solver()->get_Block()->get_nested_Blocks() )
+   if( static_cast< LagBFunction * >( static_cast< FRealObjective * >(
+		 sb->get_objective() )->get_function() )
+       ->lazy_inner_BlockSolverConfig_pending() )
+    ++n;
+  return( n );
+  };
+
+ auto expect = [ & ]( int copies , Index lbf , const std::string & what ) {
+  const auto c = CountCfg::alive - alive;
+  check( c == copies , "str_LagBF_BSCfg " + what + ": " + std::to_string( c )
+	 + " copies of InnerBSCfg-count.txt instead of " +
+	 std::to_string( copies ) );
+  const auto p = pending();
+  check( p == lbf , "str_LagBF_BSCfg " + what + ": " + std::to_string( p ) +
+	 " LagBFunction with a BlockSolverConfig instead of " +
+	 std::to_string( lbf ) );
+  };
+
+ expect( 1 , 0 , "meta" );
+
+ lds->set_Block( nullptr );
+ lds->set_Block( b );
+ expect( 1 , 0 , "meta, attached again" );
+
+ lds->set_Block( nullptr );
+ std::unique_ptr< Configuration > c(
+			      Configuration::deserialize( "LDCfg-plain.txt" ) );
+ auto cc = dynamic_cast< ComputeConfig * >( c.get() );
+ check( cc , "LDCfg-plain.txt is a ComputeConfig" );
+ if( cc )
+  lds->set_ComputeConfig( cc );
+ lds->set_Block( b );
+ expect( 3 , 2 , "plain after meta" );
+
+ lds->set_Block( nullptr );
+ lds->set_Block( b );
+ expect( 3 , 2 , "plain, attached again" );
+
+ detach( b , bsc );
+ check( CountCfg::alive == alive , "str_LagBF_BSCfg: " +
+	std::to_string( CountCfg::alive - alive ) +
+	" copies of InnerBSCfg-count.txt left after the Solver is gone" );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// a component whose Variable is in [ 0 , ub ] by a BoxConstraint (none if
 /// ub is infinite), with cost c and constant term ct
 
@@ -1252,6 +1349,7 @@ int main( void )
   test_box_bound_constant( true );
   test_push_cost();
   test_copy_detach();
+  test_default_BSCfg_reread();
   test_heuristic_log_verbosity();
   test_lagbf_ccfg();
   test_parameter_indices();
