@@ -3312,7 +3312,9 @@ FRowConstraint * constraint_with_index( Index i ) {
   * then makes \p b a component. With Recursive off the children of \p b are
   * components whatever their shape. \p w is the weight of the Objective of
   * \p b in f_Block [see v_relaxed_w], which fills v_relaxed_w and
-  * v_component_w along with v_relaxed and \p component. */
+  * v_component_w along with v_relaxed and \p component. The components are
+  * in the order of a pre-visit of the sub-Block, on which the locking of
+  * the components one by one relies [see ComponentsLock]. */
 
  bool decompose( Block * b , std::vector< Block * > & component ,
                  double w = 1 );

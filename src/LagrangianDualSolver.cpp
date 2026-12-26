@@ -178,7 +178,11 @@ namespace {
 // for an owner in another thread, and refuses only when \p root, or one of
 // its sub-Block, is owned by another entity in this very thread, which
 // therefore cannot be changing it now: then each component is owned in
-// turn, unless \p id or another entity in this thread owns it already
+// turn, unless \p id or another entity in this thread owns it already. The
+// components are in the order of a pre-visit of the sub-Block of \p root
+// [see decompose()], the one in which Block::lock() owns them: waiting for
+// one of them holding those before it, as Block::lock() does too, cannot
+// close a cycle with an entity that locks any Block of the tree
 class ComponentsLock {
  public:
  ComponentsLock( Block * root , const std::vector< Block * > & comp ,
