@@ -3174,23 +3174,44 @@ void LagrangianDualSolver::flatten_Modification_list( Lst_sp_Mod & vmt ,
 
 void LagrangianDualSolver::process_outstanding_Modification( void )
 {
+ Lst_sp_Mod mods;
+ {
+  FlagLock lck( f_mod_lock );
+  mods.splice( mods.end() , v_mod );
+  }
+
+ bool changed = false;
+ try {
+  process_Modification_list( mods , changed );
+  }
+ catch( ... ) {
+  if( ! changed ) {
+   FlagLock lck( f_mod_lock );
+   v_mod.splice( v_mod.begin() , mods );
+   }
+  throw;
+  }
+ }  // end( LagrangianDualSolver::process_outstanding_Modification )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::process_Modification_list( const Lst_sp_Mod & mods ,
+						      bool & changed )
+{
+ changed = false;
+
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
- // 0-th loop: "atomically flatten" v_mod into a temporary list to better
- // handle it, then clear it; meanwhile discard all Modification not
- // coming directly from f_Block (i.e., coming from its sub-Block)
+ // 0-th loop: flatten mods into a temporary list to better handle it;
+ // meanwhile discard all Modification not coming directly from f_Block
+ // (i.e., coming from its sub-Block)
 
  Lst_sp_Mod v_mod_tmp;
 
- {
-  FlagLock lck( f_mod_lock );  // also if flatten_Modification_list() throws
-
-  for( auto mod : v_mod )
-   flatten_Modification_list( v_mod_tmp , mod );
-
-  v_mod.clear();
-  }
+ for( const auto & mod : mods )
+  flatten_Modification_list( v_mod_tmp , mod );
 
  if( v_mod_tmp.empty() ) {  // no Modification coming directly from f_Block
+  changed = true;
   reweight_components();
   return;                  // all done
   }
@@ -3246,14 +3267,11 @@ void LagrangianDualSolver::process_outstanding_Modification( void )
  // type at the end counts, whatever sequence of Modification brought the
  // constraint there, and the constraints removed meanwhile do not count.
  // This is done before anything is changed: if something is refused the
- // Lagrangian Dual is left as it was, and the Modification go back where
- // they were, so that it is not solved later as if they had never been
- // issued; the change is refused again at each call, until it is undone
-
- const auto refuse = [ this , & v_mod_tmp ]() {
-  FlagLock lck( f_mod_lock );
-  v_mod.splice( v_mod.begin() , v_mod_tmp );
-  };
+ // Lagrangian Dual is left as it was, and changed stays false, so that the
+ // caller gives the Modification back [see process_outstanding_-
+ // Modification()] and the Lagrangian Dual is not solved later as if they
+ // had never been issued; the change is refused again at each call, until
+ // it is undone
 
  {
   std::set< const FRowConstraint * > gone;
@@ -3269,7 +3287,6 @@ void LagrangianDualSolver::process_outstanding_Modification( void )
     for( const auto el : tmod->added() )
      if( ( gone.find( el ) == gone.end() ) &&
 	 ( row_kind( *el ) == eRangedRow ) ) {
-      refuse();
       throw( std::invalid_argument( "LagrangianDualSolver::process_"
 				    "outstanding_Modification: a relaxed "
 				    "constraint with two different finite "
@@ -3300,11 +3317,12 @@ void LagrangianDualSolver::process_outstanding_Modification( void )
      std::string( row_kind_name( v_row_kind[ pos ] ) ) + " into " +
      std::string( row_kind_name( row_kind( *cnst ) ) ) +
      ", which is not supported";
-    refuse();
     throw( std::logic_error( msg ) );
     }
    }
   }
+
+ changed = true;  // from here on, the Lagrangian Dual is changed
 
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // 1st loop: only consider addition and deletion of (dynamic) FRowConstraint
@@ -4021,7 +4039,7 @@ void LagrangianDualSolver::process_outstanding_Modification( void )
 
  // and now, finally, all is done- - - - - - - - - - - - - - - - - - - - - - -
   
- }  // end( LagrangianDualSolver::process_outstanding_Modification )
+ }  // end( LagrangianDualSolver::process_Modification_list )
 
 /*--------------------------------------------------------------------------*/
 
@@ -4041,7 +4059,7 @@ void LagrangianDualSolver::reweight_components( void )
   return;
 
  // the Lagrangian variable of each relaxed constraint, the static ones first
- // and then the dynamic ones [see process_outstanding_Modification()]
+ // and then the dynamic ones [see process_Modification_list()]
  std::vector< ColVariable * > mult;
  mult.reserve( NumVar );
  if( static_cons ) {

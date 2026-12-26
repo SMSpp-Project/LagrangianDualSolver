@@ -64,6 +64,8 @@
 #include <chrono>
 #include <iostream>
 
+#include <algorithm>
+
 #include <atomic>
 
 #include <cmath>
@@ -1478,22 +1480,22 @@ int PrimalProximalHeur::compute( bool changedvars )
 
 void PrimalProximalHeur::process_outstanding_Modification( void )
 {
- // PrimalProximalHeur does not chain to LagrangianDualSolver::process_-
- // outstanding_Modification(); it scans the locally queued Modification
- // and decides whether the sub-Block dictionaries need to be rebuilt
- // (any change in the inner objectives invalidates the linear / quadratic
- // coefficient cache) and/or whether the stored best Solutions need to
- // be re-checked for feasibility (any change in the inner constraints
- // may invalidate them).
-
- bool reload            = false;
- bool check_feasibility = false;
-
  // the queue is taken whole under the lock, which is then given back: what
  // is done below may throw, and initialize() with intPenConstrBins adds
  // Variable to the Objective of the sub-Block, whose Modification come
  // back to add_Modification() of this Solver, where they wait for the next
- // call; if anything throws, those taken go back in front of them
+ // call. Those of the components tell whether the sub-Block dictionaries
+ // need to be rebuilt (any change in the inner objectives invalidates the
+ // linear / quadratic coefficient cache) and whether the stored best
+ // Solutions need to be checked again, which a change of the relaxed rows
+ // or of the constant of the Block whose constraints are relaxed needs as
+ // well; the queue then goes to LagrangianDualSolver, which brings the
+ // Lagrangian Dual up to the changes of the relaxed rows [see
+ // process_Modification_list()]. If anything throws before the Lagrangian
+ // Dual is changed, those taken go back in front of those arrived meanwhile
+
+ bool reload            = false;
+ bool check_feasibility = false;
 
  Lst_sp_Mod mods;
  {
@@ -1501,21 +1503,25 @@ void PrimalProximalHeur::process_outstanding_Modification( void )
   mods.splice( mods.end() , v_mod );
   }
 
+ bool changed = false;
  try {
   for( auto & mod : mods ) {
-   for( const auto & sbi : v_component ) {
-    if( mod->get_Block() != sbi )
-     continue;
-    if( dynamic_cast< C05FunctionModLin * >( mod.get() ) ) {
+   const auto b = mod->get_Block();
+   if( std::find( v_component.begin() , v_component.end() , b ) !=
+       v_component.end() ) {
+    if( dynamic_cast< C05FunctionModLin * >( mod.get() ) )
      // inner-objective coefficient change: dictionaries are stale
      reload = true;
-     }
     else {
      // inner-constraint change: stored Solutions may be infeasible
      check_feasibility = true;
      reload            = true;
      }
     }
+   else
+    if( std::find( v_relaxed.begin() , v_relaxed.end() , b ) !=
+	v_relaxed.end() )
+     check_feasibility = true;
    }
 
   LOG_VERB( 2 )
@@ -1529,9 +1535,11 @@ void PrimalProximalHeur::process_outstanding_Modification( void )
    }
 
   if( check_feasibility ) {
-   // rebuild v_best_sol keeping only the Solutions that are still feasible;
-   // if write() or is_recovered_feasible() throws, the Solutions not yet
-   // examined are kept as they are, so that no deleted one is left there
+   // rebuild v_best_sol keeping only the Solutions that are still feasible,
+   // each with its value under the current Objective; if write(),
+   // solution_value() or is_recovered_feasible() throws, the Solutions not
+   // yet examined are kept as they are, so that no deleted one is left
+   // there
    std::vector< sol_value > v_best_sol_new;
    v_best_sol_new.reserve( v_best_sol.size() );
 
@@ -1547,6 +1555,7 @@ void PrimalProximalHeur::process_outstanding_Modification( void )
    try {
     for( ; it != v_best_sol.end() ; ++it ) {
      it->first->write( f_Block );
+     it->second = solution_value();
      if( is_recovered_feasible( it->second , false ) )
       v_best_sol_new.push_back( *it );
      else
@@ -1562,10 +1571,14 @@ void PrimalProximalHeur::process_outstanding_Modification( void )
 
    set_best_sol();
    }
+
+  LagrangianDualSolver::process_Modification_list( mods , changed );
   }
  catch( ... ) {
-  FlagLock lck( f_mod_lock );
-  v_mod.splice( v_mod.begin() , mods );
+  if( ! changed ) {
+   FlagLock lck( f_mod_lock );
+   v_mod.splice( v_mod.begin() , mods );
+   }
   throw;
   }
 

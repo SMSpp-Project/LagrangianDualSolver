@@ -45,7 +45,12 @@
  *
  * - as the third case, for the first Solver only, but x_0 (x_1) is
  *   unfixed while its intDeltaCutOff is 0, and it is 1 again before the
- *   node is solved again: the node is not fenced.
+ *   node is solved again: the node is not fenced;
+ *
+ * - the side of R from 1 to 2, before the first solve and after it, with
+ *   no cutoff: the bound is 3, the optimum of the changed problem (both
+ *   variables at 1), and not that of the side the Lagrangian Dual was
+ *   built with.
  *
  * Each case is run on a minimization and on a maximization problem; the
  * value of intDeltaCutOff that each Solver reads back is checked, and so is
@@ -130,6 +135,7 @@ struct Run {
  AbstractBlock * root = nullptr;
  std::vector< ColVariable * > x;        ///< x_0 , x_1
  std::vector< LinearFunction * > cost;  ///< the Objective of C0 , C1
+ FRowConstraint * link = nullptr;       ///< R
  BlockSolverConfig * bsc = nullptr;     ///< clear()-ed, to unregister them
  std::vector< LDRS * > solver;
  std::vector< std::unique_ptr< LagrangianChange > > node;
@@ -164,6 +170,7 @@ static void start( Run & r , bool max )
  link->set_lhs( max ? - INF : 1 );
  link->set_rhs( max ? 1 : INF );
  r.root->add_static_constraint( * link , "link" );
+ r.link = link;
 
  auto of = new FRealObjective( r.root , new LinearFunction() );
  of->set_sense( max ? Objective::eMax : Objective::eMin );
@@ -457,6 +464,32 @@ static void test_toggle( bool max )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the side of R from 1 to 2, before the first solve or after it: the bound
+/// is the optimum 3 of the changed problem
+
+static void test_sides( bool max , std::size_t k , bool before )
+{
+ const auto what = name( before ? "side before the first solve" :
+			 "side after the first solve" , max , k );
+ Run r;
+ start( r , max );
+ if( ! before )
+  first_solve( r , k , max ? 2 : 1 , what );
+
+ if( max )
+  r.link->set_rhs( 2 );
+ else
+  r.link->set_lhs( 2 );
+ const int status = solve( r , k , max ? - INF : INF );
+ const double b = bound( r , k );
+ check( usable( status ) && near( b , 3 , 1e-5 ) ,
+	what + ": the bound is not that of the changed side, status " +
+	std::to_string( status ) + ", bound " + std::to_string( b ) );
+
+ finish( r );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// get_Solution() after a solve leaves the Block to whoever owns it: to the
 /// Solver itself, and to another entity of this thread, which it cannot
 /// lock() and which makes it throw std::runtime_error
@@ -551,6 +584,8 @@ int main( void )
     test_region( max , k );
     test_foreign( max , k );
     test_channel( max , k );
+    for( bool before : { true , false } )
+     test_sides( max , k , before );
     }
    test_toggle( max );
    }

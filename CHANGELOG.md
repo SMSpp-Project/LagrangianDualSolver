@@ -283,6 +283,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `PrimalProximalHeur`, and hence `LagrangianDualRelaxationSolver`, hands
+  the `Modification` it processes to `LagrangianDualSolver` as well, which
+  it did not do whenever there are static binary `Variable` (i.e., the
+  proximal iterations run): a change of the sides or of the coefficients
+  of a relaxed row, a relaxed row added or removed, a change of the
+  constant of a relaxed `Block` or of the weight of a component never
+  reached the Lagrangian Dual, which was solved, before the first solve or
+  after it, with the rows it had been built with; the stored solutions are
+  checked again also after a change of a relaxed `Block`, with their value
+  under the current `Objective`. `LagrangianDualSolver` processes a list of
+  `Modification` with the new protected `process_Modification_list()`,
+  which `process_outstanding_Modification()`, now protected, calls on the
+  whole queue; `delta_cutoff_test` changes the side of the relaxed row
+  before the first solve and after it
+
 - `compute()` keeps the `Block` locked until the end, after the components
   are given back, and only unlocks the components while the inner `Solver`
   runs, for their `LagBFunction` to lock them, as it did already when its

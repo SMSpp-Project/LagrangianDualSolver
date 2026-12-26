@@ -1364,6 +1364,13 @@ class PrimalProximalHeur : public LagrangianDualSolver
 /*-------------------------- PRIVATE METHODS -------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+ /// processes the Modification queued in v_mod
+ /** Those of the components tell whether the dictionaries of the sub-Block
+  * are rebuilt and whether the stored solutions are checked again, which
+  * those of the Block whose constraints are relaxed ask as well; the queue
+  * then goes to LagrangianDualSolver::process_Modification_list(), which
+  * brings the Lagrangian Dual up to the changes of the relaxed rows. */
+
  void process_outstanding_Modification( void );
 
 /*--------------------------------------------------------------------------*/

@@ -3159,6 +3159,32 @@ FRowConstraint * constraint_with_index( Index i ) {
 
  void reweight_components( void );
 
+ /// brings the Lagrangian Dual up to the Modification queued in v_mod
+ /** Takes the whole queue and hands it to process_Modification_list(); if
+  * that throws having changed nothing (say, a change it does not support),
+  * the queue goes back in front of what arrived meanwhile, so that the
+  * change is refused again at the next call rather than lost. */
+
+ void process_outstanding_Modification( void );
+
+ /// brings the Lagrangian Dual up to the Modification in \p mods
+ /** Each Modification of a Block whose constraints are relaxed [see
+  * v_relaxed] is translated for the Lagrangian Dual: a relaxed row added
+  * or removed adds or removes its multiplier, a change of its sides
+  * changes the coefficient of the multiplier in the Objective, one of its
+  * LinearFunction the Lagrangian terms, and one of the constant term of the
+  * Objective that of the Lagrangian Dual; the Lagrangian terms of the
+  * components that changed weight are then written again [see
+  * reweight_components()]. Those of the components are skipped, since
+  * their LagBFunction see them. \p changed is set to true just before the
+  * Lagrangian Dual is first changed: if an exception leaves it false,
+  * nothing has been changed, and whoever took \p mods from v_mod gives
+  * them back. A derived class that processes the queue on its own, as
+  * PrimalProximalHeur does, has to call this on what it takes, or the
+  * changes of the relaxed rows never reach the Lagrangian Dual. */
+
+ void process_Modification_list( const Lst_sp_Mod & mods , bool & changed );
+
  /// the Solver that the LagBFunction of the b-th component uses, if any
  /** nullptr if it is not a CDASolver, or if there is none. */
 
@@ -3357,10 +3383,6 @@ FRowConstraint * constraint_with_index( Index i ) {
 /*--------------------------------------------------------------------------*/
 
  void flatten_Modification_list( Lst_sp_Mod & vmt , sp_Mod mod );
-
-/*--------------------------------------------------------------------------*/
-
- void process_outstanding_Modification( void );
 
 /*--------------------------------------------------------------------------*/
 /*------------------------------ PRIVATE FIELDS  ---------------------------*/
