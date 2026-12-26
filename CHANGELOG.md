@@ -318,6 +318,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `hold_components()` adds also when what puts the components back throws:
   the claim stayed, and the next claims of the `Solver` registered nothing
 
+- a `set_Block()` out of memory at any of its allocations leaves the
+  components with their fathers: a `LagBFunction` made and not yet in
+  `v_LBF`, or one whose constructor threw, kept its component, and the
+  vectors of the components held made in part had `cleanup_LagrDual()`
+  read past their end; the exception of `set_Block()` is the one that goes
+  out also if taking apart throws in turn, and the destructor gives back
+  every claim on the components still standing
+  (`LagrangianDualSolver_unit_test` makes each allocation of
+  `set_Block()` throw `std::bad_alloc` in turn, and another `Solver` has
+  to take the components once the first one is deleted)
+
 - `set_Block()` deletes the default `BlockSolverConfig` and `BlockConfig`
   of the previous `Block` before reading `str_LagBF_BSCfg` and
   `str_LagBF_BCfg` again, which it leaked at each call, and forgets the

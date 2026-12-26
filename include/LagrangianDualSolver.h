@@ -686,6 +686,7 @@ public:
 
  virtual ~LagrangianDualSolver() {
   set_Block( nullptr );
+  drop_claims();
   guts_of_destructor();
   }
 
@@ -738,7 +739,9 @@ public:
   * what has been made of the Lagrangian Dual is taken apart, the evicted
   * components go back to their fathers and this Solver is left without a
   * Block, as after set_Block( nullptr ), hence it can be given another one
-  * or be deleted. */
+  * or be deleted; the exception is the one that refused \p block also if
+  * taking apart throws in turn, and then this Solver keeps \p block, and
+  * what is left, for set_Block( nullptr ) or the destructor. */
  
  void set_Block( Block * block ) override;
 
@@ -3139,6 +3142,13 @@ FRowConstraint * constraint_with_index( Index i ) {
   * waits for them. */
 
  void unclaim_components( void ) noexcept;
+
+ /// gives back all the claims of claim_components()
+ /** What a claim left behind, say, by an exception, would keep the
+  * components from any other LagrangianDualSolver after this one is gone:
+  * the destructor gives back all of them. */
+
+ void drop_claims( void ) noexcept;
 
  /// gives the components the weight they have where they are
  /** With \p held each component whose v_component_w[ i ] is not 1 gets as

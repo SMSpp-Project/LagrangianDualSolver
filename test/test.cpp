@@ -92,7 +92,12 @@
  *   sense, or the second one with no R3 Block) and once all are (a relaxed
  *   cone), with the sub-Block evicted and copied, which has to leave the
  *   components with their fathers and the Solver without a Block, and
- *   deletable without leaving anything behind.
+ *   deletable without leaving anything behind;
+ *
+ * - set_Block() out of memory at each of its allocations in turn, the
+ *   operator new of the test throwing std::bad_alloc at the chosen one:
+ *   the components have to be with their fathers, and another Solver has
+ *   to take them once the first one is deleted.
  *
  * The test needs nothing but the core SMS++ and this module; the
  * Configuration files are read from the working directory.
@@ -176,6 +181,10 @@ static std::vector< std::vector< std::pair< double , double > > > Weights;
 /// delete [see test_no_leak_on_set_Block()]
 static std::atomic< long > Live{ 0 };
 
+/// if not negative, operator new throws std::bad_alloc when this many more
+/// allocations have been made [see test_bad_alloc_in_set_Block()]
+static std::atomic< long > FailIn{ -1 };
+
 /*--------------------------------------------------------------------------*/
 /*------------------------ REPLACEMENT operator new ------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -186,6 +195,8 @@ static std::atomic< long > Live{ 0 };
 
 [[gnu::noinline]] void * operator new( std::size_t size )
 {
+ if( ( FailIn.load() >= 0 ) && ( FailIn.fetch_sub( 1 ) == 0 ) )
+  throw( std::bad_alloc() );
  if( auto p = std::malloc( size ? size : 1 ) ) {
   ++Live;
   return( p );
@@ -1581,6 +1592,78 @@ static void test_throw_in_set_Block( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a set_Block() in which the n-th allocation throws std::bad_alloc, for
+/// each n up to the number of allocations it makes, with the sub-Block
+/// evicted and copied: when it throws the components are with their
+/// fathers and the Solver without a Block, and once the Solver is deleted
+/// another one takes the components, which no claim left behind keeps
+
+static void test_bad_alloc_in_set_Block( void )
+{
+ if( ! counts_allocations() ) {
+  std::cout << "set_Block() out of memory: the libraries do not allocate "
+	    << "through the operator new of the test, not tried" << std::endl;
+  return;
+  }
+
+ const std::vector< Row > rows = { { 5 , 5 , 1 , 1 } , { -INF , 7 , 1 , 2 } };
+
+ for( bool copy : { false , true } ) {
+  const std::string w = std::string( "set_Block() out of memory, sub-Block " )
+                        + ( copy ? "copied" : "evicted" );
+  auto c = Configuration::deserialize( copy ? "BSPar-copy.txt"
+					     : "BSPar.txt" );
+  auto bsc = dynamic_cast< BlockSolverConfig * >( c );
+  if( ! bsc ) {
+   delete c;
+   check( false , w + ": cannot read the BlockSolverConfig" );
+   continue;
+   }
+  const auto & name = bsc->get_SolverName( 0 );
+  const auto cfg = bsc->get_SolverConfigs()[ 0 ];
+
+  bool thrown = true;
+  for( long n = 0 ; thrown && ( n < 1000000 ) ; ++n ) {
+   auto b = copy ? copy_root( rows ) : root( rows , false );
+   auto s = Solver::new_Solver( name );
+   s->set_ComputeConfig( cfg );
+   thrown = false;
+   FailIn = n;
+   try {
+    s->set_Block( b );
+    }
+   catch( const std::bad_alloc & ) {
+    thrown = true;
+    }
+   FailIn = -1;
+   const std::string wn = w + " at the allocation " + std::to_string( n );
+   if( thrown )
+    check( ! s->get_Block() , wn + ": the Solver keeps the Block" );
+   for( Index i = 0 ; i < 2 ; ++i )
+    check( b->get_nested_Block( i )->get_f_Block() == b ,
+	   wn + ": component " + std::to_string( i ) +
+	   " is not with its father" );
+   delete s;
+
+   s = Solver::new_Solver( name );
+   s->set_ComputeConfig( cfg );
+   try {
+    s->set_Block( b );
+    s->set_Block( nullptr );
+    }
+   catch( const std::exception & e ) {
+    check( false , wn + ": another Solver cannot take the components: " +
+	   e.what() );
+    }
+   delete s;
+   delete b;
+   }
+  check( ! thrown , w + ": still out of memory after 1000000 allocations" );
+  delete bsc;
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
 /*---------------------------------- MAIN ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -1608,6 +1691,7 @@ int main( void )
   test_parameter_indices();
   test_no_leak_on_set_Block();
   test_throw_in_set_Block();
+  test_bad_alloc_in_set_Block();
   }
  catch( const std::exception & e ) {
   std::cout << "FAILED: exception " << e.what() << std::endl;
