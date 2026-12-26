@@ -284,6 +284,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `compute()` of `PrimalProximalHeur` and of
+  `LagrangianDualRelaxationSolver` hold the mutex of the `Solver` from
+  their start (the former took it only for the proximal iterations, the
+  latter not at all), so that two threads cannot change their own state
+  (the consensus recovery, the record of the bound of the node, the
+  pseudocosts) at the same time [see `Solver::compute()`]
+
 - the `BoxSolver` by which `box_bound()` bounds the value of each
   component has the identity of the `LagrangianDualSolver` (or the one lent
   to it), which may own the component, since `BoxSolver::compute()` now

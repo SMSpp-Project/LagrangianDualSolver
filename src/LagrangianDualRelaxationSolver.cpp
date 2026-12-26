@@ -541,6 +541,9 @@ void LagrangianDualRelaxationSolver::node_inner_ComputeConfig( bool node )
 
 int LagrangianDualRelaxationSolver::compute( bool changedvars )
 {
+ // the mutex is given back however compute() is left, an exception
+ // included, after all the objects below
+ std::lock_guard< Solver > guard( *this );
  OwnWindow own( this );
  // the region the bound is computed in: a change that another thread makes
  // during the solve leaves the record of the node behind it

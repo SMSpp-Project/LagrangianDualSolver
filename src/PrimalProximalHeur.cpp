@@ -659,6 +659,10 @@ static void write_where_free( Block * block , Solution * sol )
 
 int PrimalProximalHeur::compute( bool changedvars )
 {
+ // the mutex is taken before all the objects below, and given back after
+ // them or, after the proximal iterations, before the final checks
+ std::unique_lock< Solver > guard( *this );
+
  // the components are held for the whole heuristic, which runs the inner
  // Solver of the Lagrangian Dual several times and the recovery after it
  ComponentHold hold( *this );
@@ -709,9 +713,6 @@ int PrimalProximalHeur::compute( bool changedvars )
   return( res );
   }
 
- // the mutex is given back however compute() is left, an exception
- // included, after the objects below have given back what they changed
- std::unique_lock< Solver > guard( *this );
  f_status = kUnEval;  // the bounds are not yet those of a proof
 
  ++f_pph_calls;
