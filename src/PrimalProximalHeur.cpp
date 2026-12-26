@@ -1505,6 +1505,10 @@ void PrimalProximalHeur::process_outstanding_Modification( void )
  {
   FlagLock lck( f_mod_lock );
   mods.splice( mods.end() , v_mod );
+  // the costs of a component changed while it was with its father, whose
+  // Modification have gone to the LagBFunction only [see add_Modification()]
+  reload = f_costs_changed;
+  f_costs_changed = false;
   }
 
  bool changed = false;
@@ -1582,11 +1586,40 @@ void PrimalProximalHeur::process_outstanding_Modification( void )
   if( ! changed ) {
    FlagLock lck( f_mod_lock );
    v_mod.splice( v_mod.begin() , mods );
+   f_costs_changed |= reload;
    }
   throw;
   }
 
  }  // end( PrimalProximalHeur::process_outstanding_Modification )
+
+/*--------------------------------------------------------------------------*/
+
+void PrimalProximalHeur::add_Modification( sp_Mod & mod )
+{
+ if( f_no_Mod )
+  return;
+
+ std::function< bool( const Modification * ) > costs =
+  [ & ]( const Modification * m ) {
+   if( const auto g = dynamic_cast< const GroupModification * >( m ) ) {
+    for( const auto & sm : g->sub_Modifications() )
+     if( costs( sm.get() ) )
+      return( true );
+    return( false );
+    }
+   return( ( dynamic_cast< const C05FunctionModLin * >( m ) != nullptr ) &&
+	   ( component_of( m->get_Block() ) < f_nsb ) );
+   };
+
+ if( costs( mod.get() ) ) {
+  FlagLock lck( f_mod_lock );
+  f_costs_changed = true;
+  }
+
+ LagrangianDualSolver::add_Modification( mod );
+
+ }  // end( PrimalProximalHeur::add_Modification )
 
 /*--------------------------------------------------------------------------*/
 

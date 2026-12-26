@@ -288,6 +288,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `PrimalProximalHeur` (and `LagrangianDualRelaxationSolver`) reads again
+  the coefficients of the `Objective` of the components after a change of
+  them made while the components are with their father, whose
+  `Modification` `LagrangianDualSolver::add_Modification()` keeps aside for
+  the `LagBFunction` out of the queue: it kept the costs read before, so
+  that `remove_penalty_terms()` wrote them back in the `Objective` of the
+  sub-`Block`, undoing the change for the `Solver` that came after it, and
+  the value of a recovered solution was that of the old costs, which a
+  `BranchAndXSolver` took as optimal. The battery of
+  `GeneralizedAssignmentBlock` with `-K` changing the costs checks it
 - `cleanup_LagrDual()`, i.e., each `set_Block()` after the first one and
   the destructor, deletes the `FRealObjective` of the Lagrangian Dual and
   of its sub-`Block`, and with the latter the `LagBFunction` of the

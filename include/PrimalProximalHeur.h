@@ -612,6 +612,18 @@ class PrimalProximalHeur : public LagrangianDualSolver
 
  int compute( bool changedvars = true ) override;
 
+/*--------------------------------------------------------------------------*/
+ /// receive a Modification, noting a change of the costs of a component
+ /** As LagrangianDualSolver::add_Modification(), which keeps aside for the
+  * LagBFunction, out of the queue, the Modification of a component given
+  * back to its father; a change of the coefficients of the Objective of a
+  * component [see C05FunctionModLin], wherever it goes, also makes the
+  * next compute() read the coefficients again [see initialize()], which
+  * the proximal term is written over and taken off, and of which the
+  * value of a recovered solution is made. */
+
+ void add_Modification( sp_Mod & mod ) override;
+
 /** @} ---------------------------------------------------------------------*/
 /*---------------------- METHODS FOR READING RESULTS -----------------------*/
 /*--------------------------------------------------------------------------*/
@@ -1266,6 +1278,9 @@ class PrimalProximalHeur : public LagrangianDualSolver
 
  bool changed_penalties = false;
  ///< true if the penalty terms have been changed since the last clear
+
+ bool f_costs_changed = false;
+ ///< whether the costs of a component have changed [see add_Modification()]
 
  Index NumStatVar;    ///< (current) number of binary static Variables
 
