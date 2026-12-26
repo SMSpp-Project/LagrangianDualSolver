@@ -288,6 +288,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `cleanup_LagrDual()`, i.e., each `set_Block()` after the first one and
+  the destructor, deletes the `FRealObjective` of the Lagrangian Dual and
+  of its sub-`Block`, and with the latter the `LagBFunction` of the
+  components, and `set_Block()` tells the Lagrangian Dual to delete the
+  containers of the Lagrangian variables: an `AbstractBlock` deletes
+  neither the `Objective` given to it by `set_objective()` nor a container
+  it has not been told how to dispose of, and all of them were leaked
+  (`LagrangianDualSolver_unit_test` counts the live allocations around two
+  `set_Block()` and the detach, with the sub-`Block` evicted and copied,
+  and deletes what it builds in memory)
+
 - `set_Block()` deletes the default `BlockSolverConfig` and `BlockConfig`
   of the previous `Block` before reading `str_LagBF_BSCfg` and
   `str_LagBF_BCfg` again, which it leaked at each call, and forgets the

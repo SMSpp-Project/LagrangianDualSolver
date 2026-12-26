@@ -592,9 +592,15 @@ void LagrangianDualSolver::set_Block( Block * block )
  auto Ls = new std::vector< ColVariable >( static_cons );
  auto Ld = new std::list< ColVariable >( NumVar - static_cons );
 
- // pass the Lagrangian variables to the Lagrangian Dual
+ // pass the Lagrangian variables to the Lagrangian Dual, which is told how
+ // to dispose of their containers, as an AbstractBlock deletes only those
+ // [see BaseGroup::set_storage_deleter()]
  LagrDual->add_static_variable( *Ls , "Lambda_s" );
+ LagrDual->get_static_variable_groups().back()->set_storage_deleter(
+					      [ Ls ]( void ) { delete Ls; } );
  LagrDual->add_dynamic_variable( *Ld , "Lambda_d" );
+ LagrDual->get_dynamic_variable_groups().back()->set_storage_deleter(
+					      [ Ld ]( void ) { delete Ld; } );
 
  // scan all FRowConstraints- - - - - - - - - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -2635,10 +2641,26 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
   }
 
  // LagrDual is a LagrangianDualBlock, i.e., an AbstractBlock, and therefore
- // its destructor deletes everything inside it, comprised the LagBFunction
- // that therefore must not to be deleted here
+ // its destructor deletes its sub-Block and the containers of the
+ // Lagrangian variables, which it has been told how to dispose of, but not
+ // the Objective given to it and to its sub-Block by set_objective(), which
+ // belong to whoever made them [see Block::set_objective()]: the
+ // FRealObjective made in set_Block(), each deleting its Function and
+ // hence the LagBFunction of a sub-Block, are deleted here, after the
+ // destructor of the AbstractBlock has clear()-ed them
+ std::vector< Objective * > objs;
+ objs.reserve( LagrDual->get_nested_Blocks().size() + 1 );
+ for( auto sbi : LagrDual->get_nested_Blocks() )
+  if( sbi && sbi->get_objective() )
+   objs.push_back( sbi->get_objective() );
+ if( LagrDual->get_objective() )
+  objs.push_back( LagrDual->get_objective() );
+
  delete LagrDual;
  LagrDual = nullptr;
+
+ for( auto obj : objs )
+  delete obj;
 
  v_LBF.clear();
  v_no_dual.clear();

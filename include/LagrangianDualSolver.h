@@ -2881,8 +2881,12 @@ FRowConstraint * constraint_with_index( Index i ) {
 
  BoxSolver * f_box = nullptr;  ///< the BoxSolver of box_bound()
 
+ /// the automatically constructed Lagrangian Dual
+ /** It deletes its sub-Block and the containers of the Lagrangian
+  * variables, which it is told how to dispose of, but not the Objective of
+  * its own and of its sub-Block, with the LagBFunction inside the latter,
+  * which this Solver made and deletes [see cleanup_LagrDual()]. */
  LagrangianDualBlock * LagrDual;
-                    ///< the automatically constructed Lagrangian Dual
 
  CDASolver * InnerSolver;   ///< the Solver attached to LagrDual
 
@@ -3452,6 +3456,15 @@ FRowConstraint * constraint_with_index( Index i ) {
 /*--------------------------------------------------------------------------*/
 /*-------------------------- PRIVATE METHODS -------------------------------*/
 /*--------------------------------------------------------------------------*/
+
+ /// takes the Lagrangian Dual apart and deletes it
+ /** Gives the components back to their fathers, if they were evicted, and
+  * deletes LagrDual and then the Objective of LagrDual and of its sub-Block,
+  * made in set_Block(), with the LagBFunction inside the latter: an
+  * AbstractBlock deletes neither an Objective given to it by set_objective()
+  * nor a container it has not been told how to dispose of. With \p keepcfg
+  * the BlockConfig and BlockSolverConfig of LagrDual are kept, for the next
+  * Block. */
 
  void cleanup_LagrDual( bool keepcfg = false );
 

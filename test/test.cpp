@@ -79,7 +79,13 @@
  *   BlockSolverConfig, deleting that of the previous Block, and with a
  *   plain BlockSolverConfig in place of a "meta" one it has to give it to
  *   every LagBFunction, which the "meta" one gave to none (BSPar-reread.txt,
- *   LDCfg-plain.txt).
+ *   LDCfg-plain.txt);
+ *
+ * - set_Block() called twice and the Solver then detached, with the
+ *   sub-Block evicted and copied, which have to give back all the memory
+ *   they take, the LagBFunction, their FRealObjective and the containers
+ *   of the Lagrangian variables comprised: operator new is replaced here by
+ *   one that counts the live allocations.
  *
  * The test needs nothing but the core SMS++ and this module; the
  * Configuration files are read from the working directory.
@@ -93,10 +99,13 @@
 /*--------------------------------------------------------------------------*/
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <list>
 #include <memory>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -155,6 +164,33 @@ static std::vector< std::vector< int > > PushCosts;
 /// the weight of the Objective of each LagBFunction and of its inner Block
 /// at each compute() of ProbeCDASolver, the last one at the end
 static std::vector< std::vector< std::pair< double , double > > > Weights;
+
+/// the allocations made by operator new and not yet given back to operator
+/// delete [see test_no_leak_on_set_Block()]
+static std::atomic< long > Live{ 0 };
+
+/*--------------------------------------------------------------------------*/
+/*------------------------ REPLACEMENT operator new ------------------------*/
+/*--------------------------------------------------------------------------*/
+/// operator new and operator delete count the live allocations in Live; the
+/// array, nothrow and sized forms of the standard library go through these
+
+void * operator new( std::size_t size )
+{
+ if( auto p = std::malloc( size ? size : 1 ) ) {
+  ++Live;
+  return( p );
+  }
+ throw( std::bad_alloc() );
+ }
+
+void operator delete( void * p ) noexcept
+{
+ if( p ) {
+  --Live;
+  std::free( p );
+  }
+ }
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------- CLASS ProbeCDASolver --------------------------*/
@@ -313,6 +349,31 @@ static Multiplier expected( const Row & d , bool max , bool nnmult )
  }
 
 /*--------------------------------------------------------------------------*/
+/// an AbstractBlock that deletes its Objective, which an AbstractBlock does
+/// not do with one given to it by set_objective() [see Block::set_objective()]
+
+class OwnBlock : public AbstractBlock {
+ public:
+ explicit OwnBlock( Block * father = nullptr ) : AbstractBlock( father ) {}
+ ~OwnBlock() override {
+  const auto obj = get_objective();
+  reset_objective();
+  delete obj;
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+/// tells the Block whose groups are groups that the container c of the
+/// last of them is its own, which it then deletes [see
+/// BaseGroup::set_storage_deleter()]
+
+template< class C >
+static void owned( const Vec_Group & groups , C * c )
+{
+ groups.back()->set_storage_deleter( [ c ]( void ) { delete c; } );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// the address of the Variable of a component
 
 static ColVariable * var_of( Block * b )
@@ -325,9 +386,10 @@ static ColVariable * var_of( Block * b )
 
 static AbstractBlock * component( double c , bool max )
 {
- auto b = new AbstractBlock();
+ auto b = new OwnBlock();
  auto x = new std::vector< ColVariable >( 1 );
  b->add_static_variable( *x , "x" );
+ owned( b->get_static_variable_groups() , x );
  auto obj = new FRealObjective();
  obj->set_function( new LinearFunction(
 		    LinearFunction::v_coeff_pair( { { & ( *x )[ 0 ] , c } } ) ) );
@@ -372,7 +434,7 @@ static void empty_objective( Block * b , bool max , double ct = 0 )
 static AbstractBlock * root( const std::vector< Row > & rows , bool max ,
 			     double ct = 0 )
 {
- auto b = new AbstractBlock();
+ auto b = new OwnBlock();
  b->add_nested_Block( component( 1 , max ) );
  b->add_nested_Block( component( 2 , max ) );
 
@@ -381,8 +443,10 @@ static AbstractBlock * root( const std::vector< Row > & rows , bool max ,
   set_row( ( *link )[ i ] , rows[ i ] , b->get_nested_Block( 0 ) ,
 	   b->get_nested_Block( 1 ) );
  b->add_static_constraint( *link , "link" );
- b->add_dynamic_constraint( *( new std::list< FRowConstraint >() ) ,
-			    "dlink" );
+ owned( b->get_static_constraint_groups() , link );
+ auto dlink = new std::list< FRowConstraint >();
+ b->add_dynamic_constraint( *dlink , "dlink" );
+ owned( b->get_dynamic_constraint_groups() , dlink );
  empty_objective( b , max , ct );
  return( b );
  }
@@ -407,7 +471,13 @@ static BlockSolverConfig * attach( Block * b , const std::string & file )
   delete c;
   throw( std::invalid_argument( "cannot read " + file ) );
   }
- bsc->apply( b );
+ try {
+  bsc->apply( b );
+  }
+ catch( ... ) {
+  delete bsc;
+  throw;
+  }
  bsc->clear();
  return( bsc );
  }
@@ -548,12 +618,14 @@ static void test_cone_at_construction( void )
 			       { { 0 , 0 , 1 } , { 1 , 1 , 1 } } , 2 , {} ,
 			       eNoMod );
  b->add_static_constraint( *soc , "soc" );
+ owned( b->get_static_constraint_groups() , soc );
  refused( b , "second-order cone" , "a static second-order cone" );
  delete b;
 
  b = root( { { 5 , 5 , 1 , 1 } } , false );
- b->add_dynamic_constraint( *( new std::list< ExponentialConeConstraint >() ) ,
-			    "exp" );
+ auto cones = new std::list< ExponentialConeConstraint >();
+ b->add_dynamic_constraint( *cones , "exp" );
+ owned( b->get_dynamic_constraint_groups() , cones );
  refused( b , "ConeConstraint" , "an empty dynamic group of cones" );
  delete b;
  }
@@ -802,9 +874,9 @@ static void test_dynamic_rows( void )
 
 static void test_recursive( void )
 {
- auto b = new AbstractBlock();
+ auto b = new OwnBlock();
  for( Index k = 0 ; k < 2 ; ++k ) {
-  auto s = new AbstractBlock();
+  auto s = new OwnBlock();
   s->add_nested_Block( component( 1 , false ) );
   s->add_nested_Block( component( 2 , false ) );
   b->add_nested_Block( s );
@@ -821,6 +893,7 @@ static void test_recursive( void )
  auto rl = new std::vector< FRowConstraint >( 1 );
  set_row( ( *rl )[ 0 ] , rows[ 0 ] , leaf( 0 , 0 ) , leaf( 1 , 0 ) );
  b->add_static_constraint( *rl , "link" );
+ owned( b->get_static_constraint_groups() , rl );
  empty_objective( b , false );
 
  for( Index k = 0 ; k < 2 ; ++k ) {
@@ -829,6 +902,7 @@ static void test_recursive( void )
   set_row( ( *sl )[ 0 ] , rows[ 1 + k ] , leaf( k , 0 ) , leaf( k , 1 ) );
   static_cast< AbstractBlock * >( s )->add_static_constraint( *sl ,
 							      "link" );
+  owned( s->get_static_constraint_groups() , sl );
   }
 
  auto bsc = attach( b , "BSPar-rec.txt" );
@@ -863,9 +937,9 @@ static void test_recursive( void )
 
 static void test_recursive_weights( void )
 {
- auto b = new AbstractBlock();
+ auto b = new OwnBlock();
  for( Index k = 0 ; k < 2 ; ++k ) {
-  auto s = new AbstractBlock();
+  auto s = new OwnBlock();
   s->add_nested_Block( component( 1 , false ) );
   s->add_nested_Block( component( 2 , false ) );
   s->set_objective_weight( k ? 2 : 0.5 , eNoMod );
@@ -884,6 +958,7 @@ static void test_recursive_weights( void )
  auto rl = new std::vector< FRowConstraint >( 1 );
  set_row( ( *rl )[ 0 ] , rows[ 0 ] , leaf( 0 , 0 ) , leaf( 1 , 0 ) );
  b->add_static_constraint( *rl , "link" );
+ owned( b->get_static_constraint_groups() , rl );
  empty_objective( b , false );
 
  for( Index k = 0 ; k < 2 ; ++k ) {
@@ -892,6 +967,7 @@ static void test_recursive_weights( void )
   set_row( ( *sl )[ 0 ] , rows[ 1 + k ] , leaf( k , 0 ) , leaf( k , 1 ) );
   static_cast< AbstractBlock * >( s )->add_static_constraint( *sl ,
 							      "link" );
+  owned( s->get_static_constraint_groups() , sl );
   }
 
  const std::vector< double > own = { 1 , 3 , 1 , 1 };
@@ -936,7 +1012,7 @@ static void test_recursive_weights( void )
 
 static void test_push_cost( void )
 {
- auto b = new AbstractBlock();
+ auto b = new OwnBlock();
  for( Index h = 0 ; h < 5 ; ++h )
   b->add_nested_Block( component( 1 + h , false ) );
 
@@ -944,6 +1020,7 @@ static void test_push_cost( void )
  set_row( ( *rl )[ 0 ] , { -INF , 8 , 1 , 1 } , b->get_nested_Block( 0 ) ,
 	  b->get_nested_Block( 1 ) );
  b->add_static_constraint( *rl , "link" );
+ owned( b->get_static_constraint_groups() , rl );
  empty_objective( b , false );
 
  auto bsc = attach( b , "BSPar-push.txt" );
@@ -957,6 +1034,54 @@ static void test_push_cost( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a component that can be copied, as int_LDSlv_iBCopy needs: its R3 Block
+/// with no Configuration is a component with the same cost
+
+class CopyComponent : public OwnBlock {
+ public:
+ explicit CopyComponent( double c , Block * father = nullptr )
+  : OwnBlock( father ) , f_c( c ) {
+  auto x = new std::vector< ColVariable >( 1 );
+  add_static_variable( *x , "x" );
+  owned( get_static_variable_groups() , x );
+  auto obj = new FRealObjective();
+  obj->set_function( new LinearFunction(
+		   LinearFunction::v_coeff_pair( { { & ( *x )[ 0 ] , c } } ) ) );
+  obj->set_sense( Objective::eMin , eNoMod );
+  set_objective( obj );
+  }
+
+ Block * get_R3_Block( Configuration * r3bc = nullptr ,
+		       Block * base = nullptr ,
+		       Block * father = nullptr ) override {
+  if( r3bc || base )
+   return( AbstractBlock::get_R3_Block( r3bc , base , father ) );
+  return( new CopyComponent( f_c , father ) );
+  }
+
+ private:
+ double f_c;
+ };
+
+/*--------------------------------------------------------------------------*/
+/// the root Block of two CopyComponent, with the static rows in "link"
+
+static AbstractBlock * copy_root( const std::vector< Row > & rows )
+{
+ auto b = new OwnBlock();
+ b->add_nested_Block( new CopyComponent( 1 ) );
+ b->add_nested_Block( new CopyComponent( 2 ) );
+ auto l = new std::vector< FRowConstraint >( rows.size() );
+ for( Index i = 0 ; i < rows.size() ; ++i )
+  set_row( ( *l )[ i ] , rows[ i ] , b->get_nested_Block( 0 ) ,
+	   b->get_nested_Block( 1 ) );
+ b->add_static_constraint( *l , "link" );
+ owned( b->get_static_constraint_groups() , l );
+ empty_objective( b , false );
+ return( b );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// with the sub-Block copied (int_LDSlv_iBCopy 1, BSPar-copy.txt) each
 /// sub-Block has the UpdateSolver that forwards its Modification to the
 /// copy, which has to go with the LagrangianDualSolver: after detaching it
@@ -966,42 +1091,8 @@ static void test_push_cost( void )
 
 static void test_copy_detach( void )
 {
- // a component that can be copied, as int_LDSlv_iBCopy needs: its R3 Block
- // with no Configuration is a component with the same cost
- class CopyComponent : public AbstractBlock {
-  public:
-  CopyComponent( double c , Block * father = nullptr )
-   : AbstractBlock( father ) , f_c( c ) {
-   auto x = new std::vector< ColVariable >( 1 );
-   add_static_variable( *x , "x" );
-   auto obj = new FRealObjective();
-   obj->set_function( new LinearFunction(
-		    LinearFunction::v_coeff_pair( { { & ( *x )[ 0 ] , c } } ) ) );
-   obj->set_sense( Objective::eMin , eNoMod );
-   set_objective( obj );
-   }
-
-  Block * get_R3_Block( Configuration * r3bc = nullptr ,
-			Block * base = nullptr ,
-			Block * father = nullptr ) override {
-   if( r3bc || base )
-    return( AbstractBlock::get_R3_Block( r3bc , base , father ) );
-   return( new CopyComponent( f_c , father ) );
-   }
-
-  private:
-  double f_c;
-  };
-
  const std::vector< Row > rows = { { 5 , 5 , 1 , 1 } };
- auto b = new AbstractBlock();
- b->add_nested_Block( new CopyComponent( 1 ) );
- b->add_nested_Block( new CopyComponent( 2 ) );
- auto l = new std::vector< FRowConstraint >( 1 );
- set_row( ( *l )[ 0 ] , rows[ 0 ] , b->get_nested_Block( 0 ) ,
-	  b->get_nested_Block( 1 ) );
- b->add_static_constraint( *l , "link" );
- empty_objective( b , false );
+ auto b = copy_root( rows );
  auto bsc = attach( b , "BSPar-copy.txt" );
  check_dual( b , rows , false , "copied sub-Block" , false , { false } );
 
@@ -1102,15 +1193,17 @@ static void test_default_BSCfg_reread( void )
 static AbstractBlock * box_component( double c , bool max , double ub ,
 				      double ct )
 {
- auto b = new AbstractBlock();
+ auto b = new OwnBlock();
  auto x = new std::vector< ColVariable >( 1 );
  b->add_static_variable( *x , "x" );
+ owned( b->get_static_variable_groups() , x );
  if( ub < INF ) {
   auto box = new std::vector< BoxConstraint >( 1 );
   ( *box )[ 0 ].set_variable( & ( *x )[ 0 ] );
   ( *box )[ 0 ].set_lhs( 0 , eNoMod );
   ( *box )[ 0 ].set_rhs( ub , eNoMod );
   b->add_static_constraint( *box , "box" );
+  owned( b->get_static_constraint_groups() , box );
   }
  auto obj = new FRealObjective();
  obj->set_function( new LinearFunction(
@@ -1140,7 +1233,7 @@ static void test_box_bound_constant( bool max )
   for( bool bounded : { true , false } ) {
    const auto w = p + "box bound, root constant " + std::to_string( ct ) +
                   ( bounded ? "" : ", x_1 unbounded" );
-   auto b = new AbstractBlock();
+   auto b = new OwnBlock();
    b->add_nested_Block( box_component( 1 , max , 3 , 2 ) );
    b->add_nested_Block( box_component( 2 , max , bounded ? 3 : INF , 0 ) );
    auto l = new std::vector< FRowConstraint >( rows.size() );
@@ -1148,6 +1241,7 @@ static void test_box_bound_constant( bool max )
     set_row( ( *l )[ i ] , rows[ i ] , b->get_nested_Block( 0 ) ,
 	     b->get_nested_Block( 1 ) );
    b->add_static_constraint( *l , "link" );
+   owned( b->get_static_constraint_groups() , l );
    empty_objective( b , max , ct );
    auto bsc = attach( b , "BSPar.txt" );
 
@@ -1328,6 +1422,58 @@ static void test_parameter_indices( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// set_Block() called twice and the Solver then detached, with the sub-Block
+/// evicted (BSPar.txt) and copied (BSPar-copy.txt), and the Block deleted,
+/// have to give back all the memory they take: the LagBFunction of the
+/// components, the FRealObjective holding them and that of the Lagrangian
+/// Dual, which no AbstractBlock deletes [see Block::set_objective()], and
+/// the containers of the Lagrangian variables. The count of the live
+/// allocations is taken after a first round, which leaves behind what is
+/// made once and for all (e.g., the factories), and has to be the same
+/// after each of two more rounds.
+
+static void test_no_leak_on_set_Block( void )
+{
+ // the count says something only if the libraries allocate and free
+ // through the operator new and delete replaced here, which neither a
+ // platform where each shared library has its own nor a tool that replaces
+ // them in turn (e.g., valgrind) does: there the check is skipped
+ const long before = Live.load();
+ auto probe = Configuration::deserialize( "LDCfg.txt" );
+ const bool counted = ( Live.load() > before );
+ delete probe;
+ if( ( ! counted ) || ( Live.load() != before ) ) {
+  std::cout << "set_Block() twice and detached: the libraries do not "
+	    << "allocate through the operator new of the test, not counted"
+	    << std::endl;
+  return;
+  }
+
+ const std::vector< Row > rows = { { 5 , 5 , 1 , 1 } , { -INF , 7 , 1 , 2 } };
+
+ for( bool copy : { false , true } ) {
+  const auto round = [ & ]( void ) {
+   auto b = copy ? copy_root( rows ) : root( rows , false );
+   auto bsc = attach( b , copy ? "BSPar-copy.txt" : "BSPar.txt" );
+   for( auto s : b->get_registered_solvers() )
+    s->set_Block( b );
+   detach( b , bsc );
+   };
+
+  round();
+  const long live = Live.load();
+  for( int r = 0 ; r < 2 ; ++r ) {
+   round();
+   const long left = Live.load() - live;  // before the message is made
+   check( left == 0 , std::string( "set_Block() twice and detached, "
+	  "sub-Block " ) + ( copy ? "copied" : "evicted" ) + ": round " +
+	  std::to_string( r + 1 ) + " leaves " + std::to_string( left ) +
+	  " allocations behind" );
+   }
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
 /*---------------------------------- MAIN ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -1353,6 +1499,7 @@ int main( void )
   test_heuristic_log_verbosity();
   test_lagbf_ccfg();
   test_parameter_indices();
+  test_no_leak_on_set_Block();
   }
  catch( const std::exception & e ) {
   std::cout << "FAILED: exception " << e.what() << std::endl;
