@@ -512,14 +512,15 @@ public:
  /**< If nonzero (default 0) and a log is set [see set_log()], at the end
   * of each compute() one line of the log gives, summed over the
   * LagBFunction, the entries of the global pools that followed a change of
-  * the sides and those that were deleted since the previous such line
-  * [see LagBFunction::intPoolSides]. The Modification that the
-  * LagBFunction receive while their Block is not held are processed when
-  * it is held again, i.e., at the beginning of the following compute(),
-  * or of a get_var_solution(), get_dual_solution() or has_var_solution()
-  * called before it; so the entries counted by a line may come from
-  * changes processed outside compute(), and the time it takes is within
-  * that of the call that holds the Block. */
+  * the sides [see LagBFunction::intPoolSides] and those that a change of
+  * the inner Block made invalid, whence deleted [see
+  * LagBFunction::get_pool_purged()], since the previous such line. The
+  * Modification that the LagBFunction receive while their Block is not
+  * held are processed when it is held again, i.e., at the beginning of the
+  * following compute(), or of a get_var_solution(), get_dual_solution()
+  * or has_var_solution() called before it; so the entries counted by a
+  * line may come from changes processed outside compute(), and the time it
+  * takes is within that of the call that holds the Block. */
 
  intLastLDSlvPar   ///< first allowed new int parameter for derived classes
                    /**< Convenience value for easily allow derived classes

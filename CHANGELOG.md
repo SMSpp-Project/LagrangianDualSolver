@@ -48,7 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `intPoolLog`, which at the end of each `compute()` writes in the log one
   line with the entries of the global pools of the `LagBFunction` that
-  followed a change of the sides and those deleted since the previous line
+  followed a change of the sides and those that a change of the inner
+  `Block` made invalid, whence deleted, since the previous line
 
 - `test_lagbf_ccfg()` and `test_parameter_indices()` in
   `LagrangianDualSolver_unit_test`, with `BSPar-ccfg.txt`,
