@@ -217,10 +217,11 @@ endif ()
 
 # ----- concurrent_compute_test -------------------------------------------- #
 # two LagrangianDualSolver on the same Block, computing in two threads, do
-# not hold the components at the same time: the second waits for the first,
-# or throws if its caller owns the Block; their inner Solver is defined by
-# the tester, and it reads BSPar-race.txt and the file it names from the
-# working directory
+# not hold the components at the same time, also when the components of the
+# second are the sub-Block of those of the first: the second, its caller and
+# a thread that reads the Block wait for the first; their inner Solver is
+# defined by the tester, and it reads BSPar-race.txt, BSPar-overlap.txt and
+# the file they name from the working directory
 add_executable(concurrent_compute_test test_concurrent_compute.cpp)
 target_link_libraries(concurrent_compute_test PRIVATE
                       SMS++::LagrangianDualSolver)

@@ -283,6 +283,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `compute()` keeps the `Block` locked until the end, after the components
+  are given back, and only unlocks the components while the inner `Solver`
+  runs, for their `LagBFunction` to lock them, as it did already when its
+  caller owned the `Block`: it unlocked the `Block` before the inner
+  `Solver` ran, so that another `Solver` of the `Block` computing in
+  another thread (say, another relaxation of a node of
+  `BranchAndXSolver`, which computes them in parallel) could lock it, and
+  find the components under the `LagBFunction` and with the Lagrangian
+  costs, and another `LagrangianDualSolver` on the `Block` with
+  `intRecursive` could hold the sub-`Block` of the components while they
+  were held; `concurrent_compute_test`, with `BSPar-overlap.txt`, checks
+  that a thread reading the `Block`, the caller of the second one and a
+  second one whose components are the sub-`Block` of those of the first
+  wait for it
+
 - a `Solver` of a component that holds it under a `Block` of its own, as
   `BendersDecompositionSolver` does with its master, and that is
   unregistered while the component is with its father (suspended by

@@ -204,6 +204,33 @@ class ComponentsLock {
  std::vector< Block * > f_locked;
  };
 
+// unlocks \p block, unless nullptr, for \p id when it goes; a component
+// that ComponentUnlock could not lock again, which some other entity of this
+// thread owns, makes Block::unlock() throw, which is not let out while
+// another exception, the one that says so, leaves the scope of the object
+class BlockUnlock {
+ public:
+ BlockUnlock( Block * block , void * id ) : f_block( block ) , f_id( id ) ,
+  f_exceptions( std::uncaught_exceptions() ) {}
+ ~BlockUnlock() noexcept( false ) {
+  if( ! f_block )
+   return;
+  if( std::uncaught_exceptions() <= f_exceptions )
+   f_block->unlock( f_id );
+  else
+   try {
+    f_block->unlock( f_id );
+    }
+   catch( ... ) {}
+  }
+ BlockUnlock( const BlockUnlock & ) = delete;
+ BlockUnlock & operator=( const BlockUnlock & ) = delete;
+ private:
+ Block * f_block;
+ void * f_id;
+ int f_exceptions;
+ };
+
 // the LagrangianDualSolver that has claimed each component, and the thread
 // in which it did, shared by all of them; whoever waits for a component to
 // be let go sleeps on cv [see LagrangianDualSolver::claim_components()]
@@ -1331,25 +1358,23 @@ int LagrangianDualSolver::compute( bool changedvars )
                        "LagrangianDualSolver: unable to lock the Block" ) );
   }
 
+ // f_Block stays locked until the call ends, after the components are given
+ // back: while they are held, they are the sons of the LagBFunction and
+ // have the Lagrangian costs, and no other Solver of f_Block, in another
+ // thread, has to see them so; only the components are unlocked while the
+ // inner Solver runs [see ComponentUnlock], for the LagBFunction to lock
+ // them. Hence, an exception, also of process_outstanding_Modification()
+ // refusing a change that is not supported, leaves the Block unlocked, as it
+ // was before the call
+ BlockUnlock unlock_block( owned ? nullptr : f_Block , f_id );
+
  // the components are held for as long as the inner Solver runs, and
  // already while the outstanding Modification are processed: those of the
  // Variable of a component find the component through the Lagrangian Dual
  // [see Block2Index()], which is its father only while it is held
  ComponentHold hold( *this );
 
- // a change that is not supported is refused with an exception, which
- // leaves the Block and this Solver unlocked, as they were before the call
- try {
-  process_outstanding_Modification();
-  }
- catch( ... ) {
-  if( ! owned )
-   f_Block->unlock( f_id );
-  throw;
-  }
-
- if( ! owned )
-  f_Block->unlock( f_id );
+ process_outstanding_Modification();
 
  /* This is no longer needed, since these Modification happen when
     f_play_dumb == true in the inner LagBFunction

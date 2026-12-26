@@ -1489,7 +1489,15 @@ public:
   * call throws std::invalid_argument; in both cases the Block and this
   * Solver are left unlocked, the Lagrangian Dual is the one of the last
   * call, and the Modification are kept, so that each following call throws
-  * again until the change is undone. */
+  * again until the change is undone.
+  *
+  * The Block is locked for the whole call (by this Solver, unless whoever
+  * called it owns it already and has given its id to this Solver), and
+  * only the components are unlocked while the inner Solver runs, for their
+  * LagBFunction to lock them [see ComponentUnlock]: unless the sub-Block are
+  * copied, the components are meanwhile the sons of their LagBFunction and
+  * have the Lagrangian costs, and another Solver of the Block, in another
+  * thread, waits for the call to end rather than see them so. */
 
  int compute( bool changedvars = true ) override;
 
@@ -3178,10 +3186,9 @@ FRowConstraint * constraint_with_index( Index i ) {
 
  /// unlocks the components that f_Block, locked by this Solver, has locked
  /** A component stays among the sub-Block of its father while it is held,
-  * hence locking f_Block locks it too. If f_Block stays locked by this
-  * Solver while the inner Solver runs, as it does when whoever called
-  * compute() had locked it and given its own id to this Solver, the
-  * LagBFunction of a component, which locks it with its own id, could not:
+  * hence locking f_Block locks it too. Since f_Block stays locked by this
+  * Solver while the inner Solver runs [see compute()], the LagBFunction of
+  * a component, which locks it with its own id, could not:
   * the components locked by this Solver are unlocked for the lifetime of the
   * object, and locked again by relock(), or by the destructor if relock()
   * has not been called, since unlocking f_Block unlocks them.
@@ -3257,13 +3264,16 @@ FRowConstraint * constraint_with_index( Index i ) {
   * their father when it gives them back [see v_held]; another
   * LagrangianDualSolver sharing them must not hold them meanwhile, since it
   * would move them under its own LagBFunction, and the first one would
-  * then record the wrong father. Holding them is not enough to keep it out,
-  * since compute() unlocks f_Block, and the components, while the inner
-  * Solver runs: hence each LagrangianDualSolver claims the components
-  * before it holds them, and lets them go after it has given them back
-  * [see claim_components()]. compute() claims them before it locks f_Block,
-  * so that it can wait for them; the first hold [see hold_components()]
-  * does it as well, for the other callers. */
+  * then record the wrong father. Holding them is not enough to keep it out:
+  * another one attached to f_Block waits for it, which compute() keeps
+  * locked, but compute() unlocks the components while the inner Solver
+  * runs, and one attached to another Block that has them as well (say, one
+  * with intRecursive on f_Block and one on the father of the components)
+  * does not need f_Block. Hence each LagrangianDualSolver claims the
+  * components before it holds them, and lets them go after it has given
+  * them back [see claim_components()]. compute() claims them before it
+  * locks f_Block, so that it can wait for them; the first hold [see
+  * hold_components()] does it as well, for the other callers. */
 
  class ComponentClaim {
   public:
