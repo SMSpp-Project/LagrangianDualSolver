@@ -62,6 +62,31 @@ static const double INF = Inf< double >();
 static int failures = 0;  // number of failed checks
 
 /*--------------------------------------------------------------------------*/
+/// an AbstractBlock that deletes its Objective, which an AbstractBlock does
+/// not do with one given to it by set_objective() [see Block::set_objective()]
+
+class OwnBlock : public AbstractBlock {
+ public:
+ explicit OwnBlock( Block * father = nullptr ) : AbstractBlock( father ) {}
+ ~OwnBlock() override {
+  const auto obj = get_objective();
+  reset_objective();
+  delete obj;
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+/// tells the Block whose groups are groups that the container c of the
+/// last of them is its own, which it then deletes [see
+/// BaseGroup::set_storage_deleter()]
+
+template< class C >
+static void owned( const Vec_Group & groups , C * c )
+{
+ groups.back()->set_storage_deleter( [ c ]( void ) { delete c; } );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 static void check( bool ok , const std::string & what )
 {
@@ -106,10 +131,10 @@ static AbstractBlock * build( Instance & in )
  for( auto & bi : in.b )
   bi = std::floor( 0.8 * bi / in.m );
 
- auto root = new AbstractBlock;
+ auto root = new OwnBlock;
  in.x.assign( in.m , {} );
  for( int i = 0 ; i < in.m ; ++i ) {
-  auto blk = new AbstractBlock( root );
+  auto blk = new OwnBlock( root );
   root->add_nested_Block( blk );
   auto xi = new std::vector< ColVariable >( in.n );
   LinearFunction::v_coeff_pair cost , load;
@@ -121,11 +146,13 @@ static AbstractBlock * build( Instance & in )
    load.push_back( { xij , in.a[ i * in.n + j ] } );
    }
   blk->add_static_variable( *xi , "x" );
+  owned( blk->get_static_variable_groups() , xi );
   auto cap = new FRowConstraint;
   cap->set_function( new LinearFunction( std::move( load ) ) );
   cap->set_lhs( - INF );
   cap->set_rhs( in.b[ i ] );
   blk->add_static_constraint( * cap , "capacity" );
+  owned( blk->get_static_constraint_groups() , cap );
   auto of = new FRealObjective( blk , new LinearFunction( std::move( cost )
 							  ) );
   of->set_sense( Objective::eMin );
@@ -141,6 +168,7 @@ static AbstractBlock * build( Instance & in )
   ( *assign )[ j ].set_both( 1 );
   }
  root->add_static_constraint( * assign , "assign" );
+ owned( root->get_static_constraint_groups() , assign );
 
  auto of = new FRealObjective( root , new LinearFunction() );
  of->set_sense( Objective::eMin );

@@ -215,14 +215,15 @@ void PrimalProximalHeur::set_Block( Block * block )
  // and the inner Solver from the multipliers; compute() then has none
  f_Warmed = f_WarmAtSet = false;
  if( block && WarmOnce && ( ! WarmStartBSC.empty() ) ) {
-  auto warmstart = new_warm_start_solver();
+  // deleted also if any of these throws
+  std::unique_ptr< CDASolver > warmstart( new_warm_start_solver() );
   warmstart->set_Block( block );
   warmstart->compute( false );
   if( warmstart->has_dual_solution() )
    warmstart->get_dual_solution();
   if( warmstart->has_var_solution() )
    warmstart->get_var_solution();
-  delete warmstart;
+  warmstart.reset();
   f_Warmed = f_WarmAtSet = true;
   }
 

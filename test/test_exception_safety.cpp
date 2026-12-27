@@ -70,6 +70,31 @@ static const double INF = Inf< double >();
 static int failures = 0;  // number of failed checks
 
 /*--------------------------------------------------------------------------*/
+/// an AbstractBlock that deletes its Objective, which an AbstractBlock does
+/// not do with one given to it by set_objective() [see Block::set_objective()]
+
+class OwnBlock : public AbstractBlock {
+ public:
+ explicit OwnBlock( Block * father = nullptr ) : AbstractBlock( father ) {}
+ ~OwnBlock() override {
+  const auto obj = get_objective();
+  reset_objective();
+  delete obj;
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+/// tells the Block whose groups are groups that the container c of the
+/// last of them is its own, which it then deletes [see
+/// BaseGroup::set_storage_deleter()]
+
+template< class C >
+static void owned( const Vec_Group & groups , C * c )
+{
+ groups.back()->set_storage_deleter( [ c ]( void ) { delete c; } );
+ }
+
+/*--------------------------------------------------------------------------*/
 /*------------------------- CLASS TripwireSolver ---------------------------*/
 /*--------------------------------------------------------------------------*/
 /// a Solver that solves nothing and throws on a Modification once armed
@@ -117,15 +142,16 @@ static void test( void )
  const double c[] = { 1 , 2 , 3 };
  const double opt = 3;
 
- auto root = new AbstractBlock;
+ auto root = new OwnBlock;
  std::vector< ColVariable * > x;
  std::vector< LinearFunction * > cost;
  for( int i = 0 ; i < 3 ; ++i ) {
-  auto b = new AbstractBlock( root );
+  auto b = new OwnBlock( root );
   root->add_nested_Block( b );
   auto xi = new ColVariable;
   xi->set_type( ColVariable::kBinary );
   b->add_static_variable( * xi , "x" );
+  owned( b->get_static_variable_groups() , xi );
   auto lf = new LinearFunction(
 			   LinearFunction::v_coeff_pair{ { xi , c[ i ] } } );
   b->set_objective( new FRealObjective( b , lf ) );
@@ -139,6 +165,7 @@ static void test( void )
  link->set_lhs( 2 );
  link->set_rhs( INF );
  root->add_static_constraint( * link , "link" );
+ owned( root->get_static_constraint_groups() , link );
  root->set_objective( new FRealObjective( root , new LinearFunction() ) );
 
  auto c0 = Configuration::deserialize( "BSPar-trip.txt" );
@@ -255,11 +282,11 @@ static void in_time( const std::function< void( void ) > & f ,
 /*--------------------------------------------------------------------------*/
 /// an AbstractBlock whose R3 Block, the copy of the sub-Block, is a mirror
 
-class MirroredBlock : public AbstractBlock
+class MirroredBlock : public OwnBlock
 {
  public:
 
- explicit MirroredBlock( Block * father ) : AbstractBlock( father ) {}
+ explicit MirroredBlock( Block * father ) : OwnBlock( father ) {}
 
  Block * get_R3_Block( Configuration * r3bc = nullptr ,
 		       Block * base = nullptr ,
@@ -291,7 +318,7 @@ static void test_pph( void )
 {
  const double c[] = { 1 , 2 , 3 };
 
- auto root = new AbstractBlock;
+ auto root = new OwnBlock;
  std::vector< ColVariable * > x;
  std::vector< ColVariable * > y;
  std::vector< LinearFunction * > cost;
@@ -301,15 +328,18 @@ static void test_pph( void )
   auto xi = new ColVariable;
   xi->set_type( ColVariable::kBinary );
   b->add_static_variable( * xi , "x" );
+  owned( b->get_static_variable_groups() , xi );
   auto yi = new ColVariable;
   yi->set_type( ColVariable::kBinary );
   b->add_static_variable( * yi , "y" );
+  owned( b->get_static_variable_groups() , yi );
   auto yx = new FRowConstraint;
   yx->set_function( new LinearFunction( LinearFunction::v_coeff_pair{
 				     { yi , 1.0 } , { xi , -1.0 } } ) );
   yx->set_lhs( - INF );
   yx->set_rhs( 0 );
   b->add_static_constraint( * yx , "yx" );
+  owned( b->get_static_constraint_groups() , yx );
   auto lf = new LinearFunction(
 			   LinearFunction::v_coeff_pair{ { xi , c[ i ] } } );
   b->set_objective( new FRealObjective( b , lf ) );
@@ -324,6 +354,7 @@ static void test_pph( void )
  link->set_lhs( 2 );
  link->set_rhs( INF );
  root->add_static_constraint( * link , "link" );
+ owned( root->get_static_constraint_groups() , link );
  root->set_objective( new FRealObjective( root , new LinearFunction() ) );
 
  const auto read = []( const std::string & file ) {

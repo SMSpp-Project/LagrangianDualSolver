@@ -288,6 +288,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the testers of `test` delete the `Objective` and the containers of the
+  `AbstractBlock` they build, which an `AbstractBlock` does not delete
+
+- `PrimalProximalHeur::set_Block()` deletes the warm-start `Solver` of
+  `intWarmStartOnce` also when its `set_Block()` or `compute()` throws,
+  where it was leaked, keeping the components it might have taken
+
 - `PrimalProximalHeur` (and `LagrangianDualRelaxationSolver`) reads again
   the coefficients of the `Objective` of the components after a change of
   them made while the components are with their father, whose

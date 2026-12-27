@@ -94,6 +94,31 @@ static const double INF = Inf< double >();
 static int failures = 0;  // number of failed checks
 
 /*--------------------------------------------------------------------------*/
+/// an AbstractBlock that deletes its Objective, which an AbstractBlock does
+/// not do with one given to it by set_objective() [see Block::set_objective()]
+
+class OwnBlock : public AbstractBlock {
+ public:
+ explicit OwnBlock( Block * father = nullptr ) : AbstractBlock( father ) {}
+ ~OwnBlock() override {
+  const auto obj = get_objective();
+  reset_objective();
+  delete obj;
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+/// tells the Block whose groups are groups that the container c of the
+/// last of them is its own, which it then deletes [see
+/// BaseGroup::set_storage_deleter()]
+
+template< class C >
+static void owned( const Vec_Group & groups , C * c )
+{
+ groups.back()->set_storage_deleter( [ c ]( void ) { delete c; } );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 static void check( bool ok , const std::string & what )
 {
@@ -230,11 +255,12 @@ SMSpp_insert_in_factory_cpp_0( SubGraftSolver );
 static ColVariable * component( AbstractBlock * father , double c ,
 				std::vector< Block * > & comp )
 {
- auto b = new AbstractBlock( father );
+ auto b = new OwnBlock( father );
  father->add_nested_Block( b );
  auto x = new ColVariable;
  x->set_type( ColVariable::kBinary );
  b->add_static_variable( * x , "x" );
+ owned( b->get_static_variable_groups() , x );
  b->set_objective( new FRealObjective( b , new LinearFunction(
 			    LinearFunction::v_coeff_pair{ { x , c } } ) ) );
  comp.push_back( b );
@@ -255,6 +281,7 @@ static void link( AbstractBlock * b , const std::vector< ColVariable * > & x ,
  row->set_lhs( lhs );
  row->set_rhs( INF );
  b->add_static_constraint( * row , "link" );
+ owned( b->get_static_constraint_groups() , row );
  b->set_objective( new FRealObjective( b , new LinearFunction() ) );
  }
 
@@ -318,10 +345,10 @@ static AbstractBlock * two_levels( std::vector< Block * > & comp ,
 {
  const double c[] = { 1 , 2 , 3 , 4 };
 
- auto root = new AbstractBlock;
+ auto root = new OwnBlock;
  std::vector< ColVariable * > top;
  for( int k = 0 ; k < 2 ; ++k ) {
-  auto b = new AbstractBlock( root );
+  auto b = new OwnBlock( root );
   root->add_nested_Block( b );
   std::vector< ColVariable * > x;
   for( int h = 0 ; h < 2 ; ++h ) {
@@ -486,7 +513,7 @@ static void test_graft( void )
 {
  const double c[] = { 1 , 2 , 3 };
 
- auto root = new AbstractBlock;
+ auto root = new OwnBlock;
  std::vector< Block * > comp;
  std::vector< ColVariable * > x;
  for( int i = 0 ; i < 3 ; ++i )

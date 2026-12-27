@@ -89,6 +89,31 @@ static const std::string File = "BSPar-weights.txt";
 static int failures = 0;  // number of failed checks
 
 /*--------------------------------------------------------------------------*/
+/// an AbstractBlock that deletes its Objective, which an AbstractBlock does
+/// not do with one given to it by set_objective() [see Block::set_objective()]
+
+class OwnBlock : public AbstractBlock {
+ public:
+ explicit OwnBlock( Block * father = nullptr ) : AbstractBlock( father ) {}
+ ~OwnBlock() override {
+  const auto obj = get_objective();
+  reset_objective();
+  delete obj;
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+/// tells the Block whose groups are groups that the container c of the
+/// last of them is its own, which it then deletes [see
+/// BaseGroup::set_storage_deleter()]
+
+template< class C >
+static void owned( const Vec_Group & groups , C * c )
+{
+ groups.back()->set_storage_deleter( [ c ]( void ) { delete c; } );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 static void check( bool ok , const std::string & what )
 {
@@ -108,12 +133,12 @@ static bool close( double a , double b )
 /*--------------------------------------------------------------------------*/
 /// an AbstractBlock whose copy is a mirror with no weight below it
 
-class UnweightedCopyBlock : public AbstractBlock {
+class UnweightedCopyBlock : public OwnBlock {
 
  public:
 
  explicit UnweightedCopyBlock( Block * father = nullptr )
-  : AbstractBlock( father ) {}
+  : OwnBlock( father ) {}
 
  Block * get_R3_Block( Configuration * r3bc = nullptr ,
                        Block * base = nullptr ,
@@ -149,18 +174,20 @@ static Block * make_problem( std::vector< ColVariable * > & x ,
  for( std::size_t k = 0 ; k < C.size() ; ++k ) {
   auto b = new UnweightedCopyBlock( root );
   root->add_nested_Block( b );
-  auto e = new AbstractBlock( b );
+  auto e = new OwnBlock( b );
   b->add_nested_Block( e );
 
   auto xk = new ColVariable;
   xk->set_type( ColVariable::kBinary );
   b->add_static_variable( * xk , ( "x" + std::to_string( k ) ).c_str() );
+  owned( b->get_static_variable_groups() , xk );
   x.push_back( xk );
 
   auto yk = new ColVariable;
   yk->set_type( ColVariable::kContinuous );
   yk->is_positive( true , eNoMod );
   e->add_static_variable( * yk , ( "y" + std::to_string( k ) ).c_str() );
+  owned( e->get_static_variable_groups() , yk );
   y.push_back( yk );
 
   auto of = new FRealObjective( e , new LinearFunction(
@@ -176,6 +203,7 @@ static Block * make_problem( std::vector< ColVariable * > & x ,
   on->set_lhs( - Inf< double >() );
   on->set_rhs( 0 );
   b->add_static_constraint( * on , ( "on" + std::to_string( k ) ).c_str() );
+  owned( b->get_static_constraint_groups() , on );
 
   // x_k in the Objective of the component, which the proximal term of the
   // PrimalProximalHeur penalizes
@@ -192,6 +220,7 @@ static Block * make_problem( std::vector< ColVariable * > & x ,
  row->set_lhs( D );
  row->set_rhs( Inf< double >() );
  root->add_static_constraint( * row , "demand" );
+ owned( root->get_static_constraint_groups() , row );
 
  auto of = new FRealObjective( root , new LinearFunction() );
  of->set_sense( Objective::eMin );
@@ -208,13 +237,13 @@ static Block * make_problem( std::vector< ColVariable * > & x ,
 /// GeneratedBlock of the same data, which has therefore no sub-Block (nor
 /// their weights) until its own are generated
 
-class GeneratedBlock : public AbstractBlock {
+class GeneratedBlock : public OwnBlock {
 
  public:
 
  /// the root with \p k < 0, else the component k
  explicit GeneratedBlock( int k , Block * father = nullptr )
-  : AbstractBlock( father ) , f_k( k ) {}
+  : OwnBlock( father ) , f_k( k ) {}
 
  void generate_abstract_variables( Configuration * stvv = nullptr )
   override {
@@ -259,17 +288,19 @@ class GeneratedBlock : public AbstractBlock {
  /// x_k, y_k <= x_k and the sub-Block with y_k and its Objective
  void build_component( void ) {
   const auto k = std::size_t( f_k );
-  auto e = new AbstractBlock( this );
+  auto e = new OwnBlock( this );
   add_nested_Block( e );
 
   f_x = new ColVariable;
   f_x->set_type( ColVariable::kBinary );
   add_static_variable( * f_x , ( "x" + std::to_string( k ) ).c_str() );
+  owned( get_static_variable_groups() , f_x );
 
   f_y = new ColVariable;
   f_y->set_type( ColVariable::kContinuous );
   f_y->is_positive( true , eNoMod );
   e->add_static_variable( * f_y , ( "y" + std::to_string( k ) ).c_str() );
+  owned( e->get_static_variable_groups() , f_y );
 
   auto of = new FRealObjective( e , new LinearFunction(
                        LinearFunction::v_coeff_pair{ { f_y , C[ k ] } } ) );
@@ -282,6 +313,7 @@ class GeneratedBlock : public AbstractBlock {
   on->set_lhs( - Inf< double >() );
   on->set_rhs( 0 );
   add_static_constraint( * on , ( "on" + std::to_string( k ) ).c_str() );
+  owned( get_static_constraint_groups() , on );
 
   auto bof = new FRealObjective( this , new LinearFunction(
                         LinearFunction::v_coeff_pair{ { f_x , 0.0 } } ) );
@@ -299,6 +331,7 @@ class GeneratedBlock : public AbstractBlock {
   row->set_lhs( D );
   row->set_rhs( Inf< double >() );
   add_static_constraint( * row , "demand" );
+  owned( get_static_constraint_groups() , row );
 
   auto of = new FRealObjective( this , new LinearFunction() );
   of->set_sense( Objective::eMin );

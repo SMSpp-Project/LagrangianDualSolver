@@ -85,6 +85,31 @@ static std::vector< Block * > Comp;  // the C_i
 static thread_local const std::vector< Block * > * Held = & Comp;
 
 /*--------------------------------------------------------------------------*/
+/// an AbstractBlock that deletes its Objective, which an AbstractBlock does
+/// not do with one given to it by set_objective() [see Block::set_objective()]
+
+class OwnBlock : public AbstractBlock {
+ public:
+ explicit OwnBlock( Block * father = nullptr ) : AbstractBlock( father ) {}
+ ~OwnBlock() override {
+  const auto obj = get_objective();
+  reset_objective();
+  delete obj;
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+/// tells the Block whose groups are groups that the container c of the
+/// last of them is its own, which it then deletes [see
+/// BaseGroup::set_storage_deleter()]
+
+template< class C >
+static void owned( const Vec_Group & groups , C * c )
+{
+ groups.back()->set_storage_deleter( [ c ]( void ) { delete c; } );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 static void check( bool ok , const std::string & what )
 {
@@ -186,14 +211,15 @@ static void test( void )
 {
  const double c[] = { 1 , 2 , 3 };
 
- auto root = new AbstractBlock;
+ auto root = new OwnBlock;
  std::vector< ColVariable * > x;
  for( int i = 0 ; i < 3 ; ++i ) {
-  auto b = new AbstractBlock( root );
+  auto b = new OwnBlock( root );
   root->add_nested_Block( b );
   auto xi = new ColVariable;
   xi->set_type( ColVariable::kBinary );
   b->add_static_variable( * xi , "x" );
+  owned( b->get_static_variable_groups() , xi );
   b->set_objective( new FRealObjective( b , new LinearFunction(
 			   LinearFunction::v_coeff_pair{ { xi , c[ i ] } } ) ) );
   x.push_back( xi );
@@ -206,6 +232,7 @@ static void test( void )
  link->set_lhs( 2 );
  link->set_rhs( INF );
  root->add_static_constraint( * link , "link" );
+ owned( root->get_static_constraint_groups() , link );
  root->set_objective( new FRealObjective( root , new LinearFunction() ) );
 
  auto c0 = Configuration::deserialize( "BSPar-race.txt" );
@@ -314,7 +341,7 @@ static void test_overlap( void )
 
  // R of C0 and C1, each of two sub-Block with a binary Variable, each
  // Block with a row asking one of the Variable below it
- auto root = new AbstractBlock;
+ auto root = new OwnBlock;
  std::vector< Block * > grand;
  std::vector< ColVariable * > top;
  const auto row = [ & ]( AbstractBlock * b ,
@@ -327,20 +354,22 @@ static void test_overlap( void )
   link->set_lhs( 1 );
   link->set_rhs( INF );
   b->add_static_constraint( * link , "link" );
+  owned( b->get_static_constraint_groups() , link );
   b->set_objective( new FRealObjective( b , new LinearFunction() ) );
   };
  Comp.clear();
  for( int k = 0 ; k < 2 ; ++k ) {
-  auto b = new AbstractBlock( root );
+  auto b = new OwnBlock( root );
   root->add_nested_Block( b );
   Comp.push_back( b );
   std::vector< ColVariable * > x;
   for( int h = 0 ; h < 2 ; ++h ) {
-   auto g = new AbstractBlock( b );
+   auto g = new OwnBlock( b );
    b->add_nested_Block( g );
    auto xi = new ColVariable;
    xi->set_type( ColVariable::kBinary );
    g->add_static_variable( * xi , "x" );
+   owned( g->get_static_variable_groups() , xi );
    g->set_objective( new FRealObjective( g , new LinearFunction(
 		      LinearFunction::v_coeff_pair{ { xi , c[ 2 * k + h ] } } ) ) );
    x.push_back( xi );

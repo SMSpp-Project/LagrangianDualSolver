@@ -84,6 +84,31 @@ static constexpr double Q = 1 + 2 + 3 * 0.5;
 static const std::string File = "BSPar-sol.txt";
 
 /*--------------------------------------------------------------------------*/
+/// an AbstractBlock that deletes its Objective, which an AbstractBlock does
+/// not do with one given to it by set_objective() [see Block::set_objective()]
+
+class OwnBlock : public AbstractBlock {
+ public:
+ explicit OwnBlock( Block * father = nullptr ) : AbstractBlock( father ) {}
+ ~OwnBlock() override {
+  const auto obj = get_objective();
+  reset_objective();
+  delete obj;
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+/// tells the Block whose groups are groups that the container c of the
+/// last of them is its own, which it then deletes [see
+/// BaseGroup::set_storage_deleter()]
+
+template< class C >
+static void owned( const Vec_Group & groups , C * c )
+{
+ groups.back()->set_storage_deleter( [ c ]( void ) { delete c; } );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// the Block, the components and the sub-Block that hold the x_k
 
 struct Problem {
@@ -97,19 +122,20 @@ struct Problem {
 static Problem make_problem( void )
 {
  Problem pb;
- pb.root = new AbstractBlock;
+ pb.root = new OwnBlock;
  LinearFunction::v_coeff_pair link;
 
  for( std::size_t k = 0 ; k < C.size() ; ++k ) {
-  auto b = new AbstractBlock( pb.root );
+  auto b = new OwnBlock( pb.root );
   pb.root->add_nested_Block( b );
-  auto e = new AbstractBlock( b );
+  auto e = new OwnBlock( b );
   b->add_nested_Block( e );
 
   auto x = new ColVariable;
   x->set_type( ColVariable::kContinuous );
   x->is_positive( true , eNoMod );
   e->add_static_variable( * x , ( "x" + std::to_string( k ) ).c_str() );
+  owned( e->get_static_variable_groups() , x );
 
   auto cap = new FRowConstraint;
   cap->set_function( new LinearFunction(
@@ -118,6 +144,7 @@ static Problem make_problem( void )
   cap->set_rhs( U[ k ] );
   e->add_static_constraint( * cap , ( "cap" + std::to_string( k ) ).c_str()
                             );
+  owned( e->get_static_constraint_groups() , cap );
 
   auto of = new FRealObjective( e , new LinearFunction(
                         LinearFunction::v_coeff_pair{ { x , C[ k ] } } ) );
@@ -138,6 +165,7 @@ static Problem make_problem( void )
  row->set_lhs( D );
  row->set_rhs( Inf< double >() );
  pb.root->add_static_constraint( * row , "demand" );
+ owned( pb.root->get_static_constraint_groups() , row );
 
  auto of = new FRealObjective( pb.root , new LinearFunction() );
  of->set_sense( Objective::eMin );
@@ -272,8 +300,8 @@ static int check_components_lock( void )
 {
  int failures = 0;
  AbstractBlock root;
- auto c0 = new AbstractBlock( & root );
- auto c1 = new AbstractBlock( & root );
+ auto c0 = new OwnBlock( & root );
+ auto c1 = new OwnBlock( & root );
  root.add_nested_Block( c0 );
  root.add_nested_Block( c1 );
  const std::vector< Block * > comp = { c0 , c1 };

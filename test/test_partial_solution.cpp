@@ -71,11 +71,36 @@ using Meta = SimpleConfiguration< std::map< std::string , Configuration * > >;
 static constexpr double SENTINEL = -77;
 
 /*--------------------------------------------------------------------------*/
+/// an AbstractBlock that deletes its Objective, which an AbstractBlock does
+/// not do with one given to it by set_objective() [see Block::set_objective()]
+
+class OwnBlock : public AbstractBlock {
+ public:
+ explicit OwnBlock( Block * father = nullptr ) : AbstractBlock( father ) {}
+ ~OwnBlock() override {
+  const auto obj = get_objective();
+  reset_objective();
+  delete obj;
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+/// tells the Block whose groups are groups that the container c of the
+/// last of them is its own, which it then deletes [see
+/// BaseGroup::set_storage_deleter()]
+
+template< class C >
+static void owned( const Vec_Group & groups , C * c )
+{
+ groups.back()->set_storage_deleter( [ c ]( void ) { delete c; } );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// an AbstractBlock with a classname() of its own, for the "meta" format
 
-class TwigBlock : public AbstractBlock {
+class TwigBlock : public OwnBlock {
  public:
- explicit TwigBlock( Block * father = nullptr ) : AbstractBlock( father ) {}
+ explicit TwigBlock( Block * father = nullptr ) : OwnBlock( father ) {}
  SMSpp_insert_in_factory_h;
  };
 
@@ -83,9 +108,9 @@ SMSpp_insert_in_factory_cpp_1( TwigBlock );
 
 /// another one, for the leaves
 
-class LeafBlock : public AbstractBlock {
+class LeafBlock : public OwnBlock {
  public:
- explicit LeafBlock( Block * father = nullptr ) : AbstractBlock( father ) {}
+ explicit LeafBlock( Block * father = nullptr ) : OwnBlock( father ) {}
  SMSpp_insert_in_factory_h;
  };
 
@@ -113,6 +138,7 @@ static void add_item( Problem & pb , AbstractBlock * b ,
  x->set_type( ColVariable::kContinuous );
  x->is_positive( true , eNoMod );
  b->add_static_variable( * x , name.c_str() );
+ owned( b->get_static_variable_groups() , x );
 
  auto row = new FRowConstraint;
  row->set_function( new LinearFunction(
@@ -120,6 +146,7 @@ static void add_item( Problem & pb , AbstractBlock * b ,
  row->set_lhs( - Inf< double >() );
  row->set_rhs( 1 );
  b->add_static_constraint( * row , ( name + "_cap" ).c_str() );
+ owned( b->get_static_constraint_groups() , row );
 
  auto of = new FRealObjective( b , new LinearFunction(
                        LinearFunction::v_coeff_pair{ { x , 1.0 } } ) );
@@ -135,7 +162,7 @@ static void add_item( Problem & pb , AbstractBlock * b ,
 static Problem make_problem( void )
 {
  Problem pb;
- pb.root = new AbstractBlock;
+ pb.root = new OwnBlock;
  auto T = new TwigBlock( pb.root );
  auto L1 = new LeafBlock( T );
  auto L2 = new LeafBlock( pb.root );
@@ -154,6 +181,7 @@ static Problem make_problem( void )
  link->set_lhs( - Inf< double >() );
  link->set_rhs( 2 );
  pb.root->add_static_constraint( * link , "link" );
+ owned( pb.root->get_static_constraint_groups() , link );
  pb.rows.push_back( link );
 
  auto of = new FRealObjective( pb.root , new LinearFunction() );

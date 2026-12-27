@@ -101,6 +101,31 @@ static const double INF = Inf< double >();
 static int failures = 0;  // number of failed checks
 
 /*--------------------------------------------------------------------------*/
+/// an AbstractBlock that deletes its Objective, which an AbstractBlock does
+/// not do with one given to it by set_objective() [see Block::set_objective()]
+
+class OwnBlock : public AbstractBlock {
+ public:
+ explicit OwnBlock( Block * father = nullptr ) : AbstractBlock( father ) {}
+ ~OwnBlock() override {
+  const auto obj = get_objective();
+  reset_objective();
+  delete obj;
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+/// tells the Block whose groups are groups that the container c of the
+/// last of them is its own, which it then deletes [see
+/// BaseGroup::set_storage_deleter()]
+
+template< class C >
+static void owned( const Vec_Group & groups , C * c )
+{
+ groups.back()->set_storage_deleter( [ c ]( void ) { delete c; } );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 static void check( bool ok , const std::string & what )
 {
@@ -147,14 +172,15 @@ struct Run {
 static void start( Run & r , bool max )
 {
  r.max = max;
- r.root = new AbstractBlock;
+ r.root = new OwnBlock;
  const double c[] = { 1 , 2 };
  for( int i = 0 ; i < 2 ; ++i ) {
-  auto b = new AbstractBlock( r.root );
+  auto b = new OwnBlock( r.root );
   r.root->add_nested_Block( b );
   auto x = new ColVariable;
   x->set_type( ColVariable::kBinary );
   b->add_static_variable( * x , "x" );
+  owned( b->get_static_variable_groups() , x );
   auto lf = new LinearFunction(
 			    LinearFunction::v_coeff_pair{ { x , c[ i ] } } );
   auto of = new FRealObjective( b , lf );
@@ -170,6 +196,7 @@ static void start( Run & r , bool max )
  link->set_lhs( max ? - INF : 1 );
  link->set_rhs( max ? 1 : INF );
  r.root->add_static_constraint( * link , "link" );
+ owned( r.root->get_static_constraint_groups() , link );
  r.link = link;
 
  auto of = new FRealObjective( r.root , new LinearFunction() );
