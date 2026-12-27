@@ -33,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   constraints; empty by default; `lagrangian_solution_test` checks it, with
   one `LagrangianDualSolver` of `BSPar-lagr.txt` per case
 
+- with `vstr_LDSl_LagrSol`, `get_dual_solution()` writes the duals of the
+  easy components of those classes at the multipliers of the bound, rather
+  than those of the last master problem, which are left, and the log says
+  so, if the `Solver` of the component gives none; `lagrangian_solution_test`
+  checks them
+
 - `reweight_test` (CMake and makefile), which solves the Lagrangian Dual of
   a small linear program, changes the weights of a component, or of its
   sub-`Block`, with `set_weight()` and solves it again, the bound having to

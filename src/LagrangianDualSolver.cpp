@@ -1601,10 +1601,8 @@ void LagrangianDualSolver::get_var_solution_held( Configuration * solc ,
  // the sub-Block is a copy
  auto getsoli = [ this , lagr ]( Index i ,
 				Configuration * mcfg = nullptr ) -> void {
-  if( lagr &&
-      ( std::find( LagrSol.begin() , LagrSol.end() ,
-		   v_component[ i ]->classname() ) != LagrSol.end() ) ) {
-   write_Lagrangian_solution( i , mcfg );
+  if( lagr && in_LagrSol( i ) ) {
+   write_Lagrangian_solution( i , mcfg , false );
    return;
    }
 
@@ -1782,6 +1780,13 @@ void LagrangianDualSolver::get_dual_solution_held( Configuration * solc )
   if( iBCopy )
    LSBb->generate_abstract_constraints();
 
+  // the duals the master problem has written for an easy component are not at
+  // the multipliers of the bound, unless they are found again there
+  if( easy_component( b ) && in_LagrSol( b ) ) {
+   write_Lagrangian_solution( b , cfg , true );
+   return;
+   }
+
   // a component that the inner Solver handles as an "easy" one, or that has
   // never been compute()-d and therefore has no Solver yet: its dual values
   // are those the inner Solver has written, which are only mapped back if
@@ -1821,16 +1826,7 @@ void LagrangianDualSolver::get_dual_solution_held( Configuration * solc )
    }
 
   if( SBSb->has_dual_solution() ) {
-   SBSb->get_dual_solution( cfg );
-   // the Solver of the component solves the sub-Block divided by the weight
-   // of the LagBFunction and of the sub-Block itself, and so are its duals
-   if( const double w = v_LBF[ b ]->get_objective_weight() *
-                        LSBb->get_objective_weight() ; w != 1 ) {
-    RowConstraintSolution sol;
-    sol.read( LSBb );
-    std::unique_ptr< RowConstraintSolution > scaled( sol.scale( w ) );
-    scaled->write( LSBb );
-    }
+   write_component_duals( b , SBSb , cfg );
    if( iBCopy )  // the sub-Block is a copy
     v_component[ b ]->map_back_solution( LSBb , nullptr , cfg );
    }
@@ -3076,7 +3072,8 @@ void LagrangianDualSolver::drop_claims( void ) noexcept
 /*--------------------------------------------------------------------------*/
 
 void LagrangianDualSolver::write_Lagrangian_solution( Index b ,
-						      Configuration * mcfg )
+						      Configuration * cfg ,
+						      bool dual )
 {
  // the component may have to be solved, as compute() does
  take_components_over();
@@ -3165,7 +3162,15 @@ void LagrangianDualSolver::write_Lagrangian_solution( Index b ,
      "component " +
      std::to_string( b ) + " has no feasible solution" ) );
 
-  slv->get_var_solution();
+  const auto cslv = dynamic_cast< CDASolver * >( slv );
+  if( ! dual )
+   slv->get_var_solution();
+  else if( cslv && cslv->has_dual_solution() )
+   write_component_duals( b , cslv , cfg );
+  else if( f_log )
+   *f_log << "LagrangianDualSolver::get_dual_solution: the Solver of "
+	  << "component " << b << " gives no dual solution, the duals of "
+	  << "the last master problem are left" << std::endl;
   }
  catch( ... ) {
   try {
@@ -3179,9 +3184,37 @@ void LagrangianDualSolver::write_Lagrangian_solution( Index b ,
  restore();
 
  if( iBCopy )
-  v_component[ b ]->map_back_solution( ib , nullptr , mcfg );
+  v_component[ b ]->map_back_solution( ib , nullptr , cfg );
 
  }  // end( LagrangianDualSolver::write_Lagrangian_solution )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::write_component_duals( Index b , CDASolver * slv ,
+						  Configuration * cfg )
+{
+ slv->get_dual_solution( cfg );
+
+ // the Solver of the component solves the sub-Block divided by the weight of
+ // the LagBFunction and of the sub-Block itself, and so are its duals
+ const auto ib = v_LBF[ b ]->get_inner_block();
+ const double w =
+   v_LBF[ b ]->get_objective_weight() * ib->get_objective_weight();
+ if( w != 1 ) {
+  RowConstraintSolution sol;
+  sol.read( ib );
+  std::unique_ptr< RowConstraintSolution > scaled( sol.scale( w ) );
+  scaled->write( ib );
+  }
+ }  // end( LagrangianDualSolver::write_component_duals )
+
+/*--------------------------------------------------------------------------*/
+
+bool LagrangianDualSolver::in_LagrSol( Index b ) const
+{
+ return( std::find( LagrSol.begin() , LagrSol.end() ,
+		     v_component[ b ]->classname() ) != LagrSol.end() );
+ }
 
 /*--------------------------------------------------------------------------*/
 
