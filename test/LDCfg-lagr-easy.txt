@@ -55,7 +55,7 @@ vstr_LDSl_LagrSol
 AbstractBlock
 
 # pointer to the "extra" Configuration
-* # [none]
+*  # [none]
 
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - -  END LDCfg-lagr-easy.txt  - - - - - - - - - - - -

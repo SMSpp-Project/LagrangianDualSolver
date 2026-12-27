@@ -12,7 +12,7 @@
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
-BlockSolverConfig  # exact type of the Configuration object
+BlockSolverConfig     # exact type of the Configuration object
 
 0  # the BlockSolverConfig is not a "differential" one
 
@@ -73,7 +73,7 @@ vstr_LDSl_LagrSol
 AbstractBlock
 
 # pointer to the "extra" Configuration
-* # [none]
+*  # [none]
 
 # 3rd ComputeConfig: the Lagrangian one, two easy
 *LDCfg-lagr-easy.txt
@@ -114,7 +114,7 @@ intDoEasy  23  # bit 4: a copy in the master
 # [none]
 
 # pointer to the "extra" Configuration
-* # [none]
+*  # [none]
 
 # 5th ComputeConfig: the Lagrangian one, all hard, 5 iterations
 *LDCfg-lagr.txt +
@@ -154,7 +154,7 @@ vstr_LDSl_LagrSol
 AbstractBlock
 
 # pointer to the "extra" Configuration
-* # [none]
+*  # [none]
 
 # 6th ComputeConfig: two easy, 5 iterations
 *LDCfg-lagr-easy.txt +
@@ -192,7 +192,7 @@ str_LagBF_BSCfg  InnerBSCfg-sol1.txt  # one solution per sub-Block
 # [none]
 
 # pointer to the "extra" Configuration
-* # [none]
+*  # [none]
 
 # 7th ComputeConfig: two easy through a copy, 5 iterations
 *LDCfg-lagr-easy.txt +
@@ -231,7 +231,7 @@ str_LagBF_BSCfg  InnerBSCfg-sol1.txt  # one solution per sub-Block
 # [none]
 
 # pointer to the "extra" Configuration
-* # [none]
+*  # [none]
 
 # 8th ComputeConfig: two easy, to the optimum, changed meanwhile
 *LDCfg-lagr-easy.txt +
@@ -269,7 +269,7 @@ intMaxIter  1000  # no limit in practice
 # [none]
 
 # pointer to the "extra" Configuration
-* # [none]
+*  # [none]
 
 # 9th ComputeConfig: the same through a copy
 *LDCfg-lagr-easy.txt +
@@ -308,7 +308,7 @@ intMaxIter  1000  # no limit in practice
 # [none]
 
 # pointer to the "extra" Configuration
-* # [none]
+*  # [none]
 
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - -  END BSPar-lagr.txt - - - - - - - - - - - - - -

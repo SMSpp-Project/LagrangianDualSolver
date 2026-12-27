@@ -9,7 +9,7 @@
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
-ComputeConfig  # exact type of the Configuration object
+ComputeConfig # exact type of the Configuration object
 
 1  # f_diff == 1 ==> only the parameters listed below are changed
 
@@ -44,7 +44,7 @@ intMaxIter  1000  # no limit in practice
 # [none]
 
 # pointer to the "extra" Configuration
-* # [none]
+*  # [none]
 
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - -  END LDCfg-go.txt - - - - - - - - - - - - - - -

@@ -46,7 +46,7 @@ intFrcLstSS  0  # the components left at the last trial point
 # [none]
 
 # pointer to the "extra" Configuration
-* # [none]
+*  # [none]
 
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - -  END LDCfg-lagr.txt - - - - - - - - - - - - - -

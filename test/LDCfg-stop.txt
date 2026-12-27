@@ -45,7 +45,7 @@ intFrcLstSS  1  # the components evaluated last at the returned point
 # [none]
 
 # pointer to the "extra" Configuration
-* # [none]
+*  # [none]
 
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - END LDCfg-stop.txt  - - - - - - - - - - - - - -
