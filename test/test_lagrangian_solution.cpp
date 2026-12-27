@@ -83,9 +83,10 @@ static constexpr double D = 3.4;
 /// an AbstractBlock that deletes its Objective, which an AbstractBlock does
 /// not do with one given to it by set_objective() [see Block::set_objective()]
 
-class OwnBlock : public AbstractBlock {
+class OwnBlock : public AbstractBlock
+{
  public:
- explicit OwnBlock( Block * father = nullptr ) : AbstractBlock( father ) {}
+ explicit OwnBlock( Block * father = nullptr ) : AbstractBlock( father ) { }
  ~OwnBlock() override {
   const auto obj = get_objective();
   reset_objective();
@@ -172,14 +173,13 @@ static Problem make_problem( void )
  * Returns nullptr if the file does not hold a BlockSolverConfig, or if it
  * has no h-th Solver. */
 
-static CDASolver * attach( Problem & pb , BlockSolverConfig * & bsc ,
+static CDASolver * attach( Problem & pb , BlockSolverConfig *& bsc ,
 			   std::size_t h )
 {
  bsc = dynamic_cast< BlockSolverConfig * >(
    Configuration::deserialize( "BSPar-lagr.txt" ) );
  if( ! bsc ) {
-  std::cout << "BSPar-lagr.txt does not hold a BlockSolverConfig"
-	    << std::endl;
+  std::cout << "BSPar-lagr.txt does not hold a BlockSolverConfig" << std::endl;
   return( nullptr );
   }
 
@@ -210,8 +210,9 @@ static void detach( Problem & pb , BlockSolverConfig * bsc )
 static int check( CDASolver * solver , Problem & pb )
 {
  // the case is read from the Solver [see BSPar-lagr.txt]
- const bool lagr = ! solver->get_vstr_par(
-	       solver->vstr_par_str2idx( "vstr_LDSl_LagrSol" ) ).empty();
+ const bool lagr =
+   ! solver->get_vstr_par( solver->vstr_par_str2idx( "vstr_LDSl_LagrSol" ) )
+       .empty();
  const int easy =
    solver->get_int_par( solver->int_par_str2idx( "intDoEasy" ) );
  const int iter = solver->get_int_par( Solver::intMaxIter );

@@ -3095,7 +3095,7 @@ void LagrangianDualSolver::write_Lagrangian_solution( Index b ,
     "intDoEasy)" ) );
 
  std::optional< BlockLock > owned;  // an easy component stays locked
- Solver::LentId lent;  // given back before the lock
+ Solver::LentId lent;               // given back before the lock
 
  // however this ends the component gets back its costs and its father, and
  // the Solver that solving it may have registered is recorded; the father,
@@ -3171,7 +3171,9 @@ void LagrangianDualSolver::write_Lagrangian_solution( Index b ,
   try {
    restore();
    }
-  catch( ... ) {}  // the first exception is the one that tells what failed
+  catch( ... ) {
+   // the first exception is the one that tells what failed
+   }
   throw;
   }
  restore();
