@@ -65,8 +65,10 @@ endif ()
 # ----- proximal_inplace_test ----------------------------------------------- #
 # A PrimalProximalHeur on the sub-Block themselves leaves the Block as it
 # found it: a GRBMILPSolver attached with it gives the same optimum before
-# and after it; it reads BSPar-prox.txt and the files it names from the
-# working directory, and it is skipped without Gurobi
+# and after it, and after a change of the costs of a component it keeps the
+# new ones, with which a LagrangianDualSolver registered after it and the
+# GRBMILPSolver give the new optimum; it reads BSPar-prox.txt and the files
+# it names from the working directory, and it is skipped without Gurobi
 if (TARGET SMS++::BundleSolver)
     add_executable(proximal_inplace_test test_proximal_inplace.cpp)
     target_link_libraries(proximal_inplace_test PRIVATE

@@ -297,7 +297,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sub-`Block`, undoing the change for the `Solver` that came after it, and
   the value of a recovered solution was that of the old costs, which a
   `BranchAndXSolver` took as optimal. The battery of
-  `GeneralizedAssignmentBlock` with `-K` changing the costs checks it
+  `GeneralizedAssignmentBlock` with `-K` changing the costs checks it, and
+  so does `proximal_inplace_test`, whose `BSPar-prox.txt` attaches a
+  `LagrangianDualSolver` after the `PrimalProximalHeur`: the cost of a
+  component changes between two `compute()`, and the bound of the
+  `LagrangianDualSolver` has to be the optimum with the new cost
+
 - `cleanup_LagrDual()`, i.e., each `set_Block()` after the first one and
   the destructor, deletes the `FRealObjective` of the Lagrangian Dual and
   of its sub-`Block`, and with the latter the `LagBFunction` of the

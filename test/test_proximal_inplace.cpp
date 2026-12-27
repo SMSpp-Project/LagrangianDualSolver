@@ -11,12 +11,21 @@
  *     |- C1    x_1 binary , cost 2
  *     `- C2    x_2 binary , cost 3
  *
- * to which BSPar-prox.txt attaches a GRBMILPSolver and a PrimalProximalHeur
- * whose Lagrangian Dual, that of the row, is solved for real. The
+ * to which BSPar-prox.txt attaches a GRBMILPSolver, a PrimalProximalHeur
+ * and a LagrangianDualSolver, both on the sub-Block themselves and both
+ * solving for real the Lagrangian Dual of the row, whose optimum is that of
+ * R since the continuous relaxation of R has integer vertices. The
  * MILPSolver solves R, the PrimalProximalHeur runs, whose proximal term is
  * written over the Lagrangian costs in the Objective of each C_i, and the
  * MILPSolver solves R again: its optimum, 3 (5 when maximizing), has to be
  * the same, and the cost of each x_i has to be the one it had.
+ *
+ * Then the cost of x_0 becomes 4 and the PrimalProximalHeur, the
+ * LagrangianDualSolver and the MILPSolver solve again, in this order: the
+ * cost of x_0 has to stay 4, which the PrimalProximalHeur has to read again
+ * before writing its proximal term over it and taking it off, and the
+ * bound of the LagrangianDualSolver and the optimum of the MILPSolver have
+ * to be 5 (7 when maximizing), the optimum with the new cost.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -111,20 +120,35 @@ static void test( bool max )
  bsc->apply( root );
  bsc->clear();
 
- const auto & solvers = root->get_registered_solvers();
- if( ( solvers.size() != 2 ) ||
-     ( ! dynamic_cast< PrimalProximalHeur * >( solvers.back() ) ) ) {
+ const auto & reg = root->get_registered_solvers();
+ const std::vector< Solver * > solvers( reg.begin() , reg.end() );
+ if( ( solvers.size() != 3 ) ||
+     ( ! dynamic_cast< PrimalProximalHeur * >( solvers[ 1 ] ) ) ||
+     ( ! dynamic_cast< LagrangianDualSolver * >( solvers[ 2 ] ) ) ||
+     dynamic_cast< PrimalProximalHeur * >( solvers[ 2 ] ) ) {
   bsc->apply( root );
   delete bsc;
   delete root;
   throw( std::invalid_argument( "BSPar-prox.txt does not register a "
-				"MILPSolver and a PrimalProximalHeur" ) );
+				"MILPSolver, a PrimalProximalHeur and a "
+				"LagrangianDualSolver" ) );
   }
- auto milp = solvers.front();
- auto pph = solvers.back();
+ auto milp = solvers[ 0 ];
+ auto pph = solvers[ 1 ];
+ auto lds = solvers[ 2 ];
 
  const auto value = [ & ]( void ) {
   return( max ? milp->get_lb() : milp->get_ub() );
+  };
+
+ // the bound of the LagrangianDualSolver
+ const auto bound = [ & ]( void ) {
+  return( max ? lds->get_ub() : lds->get_lb() );
+  };
+
+ const auto ended = [ & ]( int st ) {
+  return( ( st >= Solver::kOK ) && ( ( st < Solver::kError ) ||
+				     ( st == Solver::kLowPrecision ) ) );
   };
 
  int status = milp->compute();
@@ -133,10 +157,8 @@ static void test( bool max )
 	std::to_string( value() ) + ", status " + std::to_string( status ) );
 
  status = pph->compute();
- check( ( status >= Solver::kOK ) && ( ( status < Solver::kError ) ||
-				     ( status == Solver::kLowPrecision ) ) ,
-	what + ": the PrimalProximalHeur ends with status " +
-	std::to_string( status ) );
+ check( ended( status ) , what + ": the PrimalProximalHeur ends with "
+	"status " + std::to_string( status ) );
 
  for( int i = 0 ; i < 3 ; ++i )
   check( cost[ i ]->get_coefficient( 0 ) == c[ i ] , what + ": the cost "
@@ -146,6 +168,36 @@ static void test( bool max )
  status = milp->compute();
  check( ( status == Solver::kOK ) && ( std::abs( value() - opt ) < 1e-6 ) ,
 	what + ": the MILPSolver after the PrimalProximalHeur gives " +
+	std::to_string( value() ) + ", status " + std::to_string( status ) );
+
+ status = lds->compute();
+ check( ended( status ) && ( std::abs( bound() - opt ) < 1e-6 ) ,
+	what + ": the LagrangianDualSolver gives " +
+	std::to_string( bound() ) + ", status " + std::to_string( status ) );
+
+ // the cost of x_0 changes between two compute() of the PrimalProximalHeur,
+ // which is registered before the LagrangianDualSolver
+ const double newc = 4;
+ const double opt0 = max ? 7 : 5;
+ cost[ 0 ]->modify_coefficient( 0 , newc );
+
+ status = pph->compute();
+ check( ended( status ) , what + ": the PrimalProximalHeur after the "
+	"change of the cost ends with status " + std::to_string( status ) );
+
+ check( cost[ 0 ]->get_coefficient( 0 ) == newc , what + ": after the "
+	"PrimalProximalHeur the cost of x_0 is " +
+	std::to_string( cost[ 0 ]->get_coefficient( 0 ) ) );
+
+ status = lds->compute();
+ check( ended( status ) && ( std::abs( bound() - opt0 ) < 1e-6 ) ,
+	what + ": the LagrangianDualSolver after the change of the cost "
+	"gives " + std::to_string( bound() ) + ", status " +
+	std::to_string( status ) );
+
+ status = milp->compute();
+ check( ( status == Solver::kOK ) && ( std::abs( value() - opt0 ) < 1e-6 ) ,
+	what + ": the MILPSolver after the change of the cost gives " +
 	std::to_string( value() ) + ", status " + std::to_string( status ) );
 
  bsc->apply( root );
