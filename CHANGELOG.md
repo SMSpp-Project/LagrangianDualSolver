@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `LagrangianDualSolver::get_dual_direction()` and its value, a proof that
-  the `Block` is empty; `compute()` looks for it when the inner `Solver` stops
+  the `Block` is empty
 
 - `dual_direction_test`, with `BSPar-dir.txt`, checks them
 
@@ -164,6 +164,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a node that it solves
 
 ### Changed
+
+- `LagrangianDualSolver::compute()` returns `kInfeasible` also when the
+  inner `Solver` stops for the iterations or for low precision, if the
+  violation of the relaxed constraints at the convexified solution is a
+  proof that the `Block` is empty: to see it, each component is solved once
+  more, with its costs at 0
 
 - the identity lent to the `BoxSolver` of `box_bound()`, and that lent to
   the `LagBFunction` while `set_Block()` holds the `Block`, are lent, and

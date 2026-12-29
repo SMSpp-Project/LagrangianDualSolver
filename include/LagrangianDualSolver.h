@@ -1526,7 +1526,13 @@ public:
   * LagBFunction to lock them [see ComponentUnlock]: unless the sub-Block are
   * copied, the components are meanwhile the sons of their LagBFunction and
   * have the Lagrangian costs, and another Solver of the Block, in another
-  * thread, waits for the call to end rather than see them so. */
+  * thread, waits for the call to end rather than see them so.
+  *
+  * If the inner Solver stops for the iterations or for low precision, the
+  * violation of the relaxed constraints at the convexified solution is
+  * tried as a proof that the Block is empty [see get_dual_direction()],
+  * which costs one more solve of each component with its costs at 0: if it
+  * is one, kInfeasible is returned. */
 
  int compute( bool changedvars = true ) override;
 
