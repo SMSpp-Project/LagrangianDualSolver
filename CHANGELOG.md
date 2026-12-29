@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `LagrangianDualSolver::get_dual_direction()` and its value, a proof that
+  the `Block` is empty; `compute()` looks for it when the inner `Solver` stops
+
+- `dual_direction_test`, with `BSPar-dir.txt`, checks them
+
 - `holders_test` (CMake and makefile), with `BSPar-nest.txt`,
   `InnerBSCfg-nest.txt`, `BSPar-subgraft.txt`, `InnerBSCfg-subgraft.txt`,
   `BSPar-graft.txt`, `InnerBSCfg-graft.txt`, `LDCfg-graft.txt` and

@@ -1,0 +1,162 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - BSPar-dir.txt - - - - - - - - - - - - - - - -
+#
+# The BlockSolverConfig of test_dual_direction.cpp: one LagrangianDualSolver
+# per case, each called on a Block of its own. They stop after 10 iterations,
+# with all the components hard or with the first two easy, in the master
+# problem as they are or through a copy (bit 4 of intDoEasy); the last one,
+# with all of them hard, goes on until the bound says that the Block is
+# empty.
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+BlockSolverConfig     # exact type of the Configuration object
+
+0  # the BlockSolverConfig is not a "differential" one
+
+4  # number of (the names of) Solver in this BlockSolverConfig
+
+# now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
+LagrangianDualSolver  # name of 1st Solver
+LagrangianDualSolver  # name of 2nd Solver
+LagrangianDualSolver  # name of 3rd Solver
+LagrangianDualSolver  # name of 4th Solver
+
+4  # number of ComputeConfig in this BlockSolverConfig
+
+# now all the ComputeConfig
+# 1st ComputeConfig: all hard
+*LDCfg-sol.txt +
+
+1  # f_diff == 1 ==> only the parameters listed below are changed
+
+1  # number of integer parameters
+
+# now all the integer parameters
+intMaxIter           10    # the BundleSolver stops after 10 iterations
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 2nd ComputeConfig: two easy
+*LDCfg-sol.txt +
+
+1  # f_diff == 1 ==> only the parameters listed below are changed
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intMaxIter           10    # the BundleSolver stops after 10 iterations
+intDoEasy            7     # easy, with the duals of rows and columns
+int_InnerS_WVarSCfg  0     # the first Configuration of vstr_LDSl_Cfg
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+1  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+vintNoEasy
+2  # number of elements
+2
+3
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+1  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+vstr_LDSl_Cfg
+1  # number of elements
+GetInnerVarSolConfig.txt
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 3rd ComputeConfig: two easy, through a copy in the master
+*LDCfg-sol.txt +
+
+1  # f_diff == 1 ==> only the parameters listed below are changed
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intMaxIter           10    # the BundleSolver stops after 10 iterations
+intDoEasy            23    # easy, with the duals, and bit 4: a copy
+int_InnerS_WVarSCfg  0     # the first Configuration of vstr_LDSl_Cfg
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+1  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+vintNoEasy
+2  # number of elements
+2
+3
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+1  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+vstr_LDSl_Cfg
+1  # number of elements
+GetInnerVarSolConfig.txt
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 4th ComputeConfig: all hard, with no limit
+*LDCfg-sol.txt
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - -  END BSPar-dir.txt  - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

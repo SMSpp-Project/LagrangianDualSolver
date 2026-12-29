@@ -153,6 +153,23 @@ if (TARGET SMS++::BundleSolver)
                          SKIP_RETURN_CODE 77)
 endif ()
 
+# ----- dual_direction_test ------------------------------------------------ #
+# get_dual_direction() writes a proof that a small linear program is empty,
+# also when the inner Solver has stopped before the bound says so, one
+# LagrangianDualSolver of BSPar-dir.txt per case; it reads BSPar-dir.txt,
+# LDCfg-go.txt and the files they name from the working directory, and it is
+# skipped without Gurobi
+if (TARGET SMS++::BundleSolver)
+    add_executable(dual_direction_test test_dual_direction.cpp)
+    target_link_libraries(dual_direction_test PRIVATE
+                          SMS++::LagrangianDualSolver
+                          SMS++::BundleSolver)
+    add_test(NAME dual_direction_test
+             COMMAND dual_direction_test
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(dual_direction_test PROPERTIES SKIP_RETURN_CODE 77)
+endif ()
+
 # ----- primal_stages_test ------------------------------------------------- #
 # strImproveBSC and RINS of PrimalProximalHeur on small random instances of
 # the Generalized Assignment Problem: off, they change nothing, on, they

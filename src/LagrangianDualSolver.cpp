@@ -1469,6 +1469,16 @@ int LagrangianDualSolver::compute( bool changedvars )
 
   set_conditional_bound( true );
   res = InnerSolver->compute( changedvars );
+
+  // the nearer (B) is to have a solution, the further the inner Solver has
+  // to go for the value of the Lagrangian Dual to say that it has none: if
+  // it has stopped before, the violation may already prove it
+  if( ( ( res == kStopIter ) || ( res == kLowPrecision ) ) &&
+      InnerSolver->has_dual_solution() ) {
+   violation_to_multipliers();
+   if( ! std::isnan( certificate_value( nullptr , false ) ) )
+    res = kUnbounded;
+   }
   }
  catch( ... ) {
   // the components are locked again before their objective is written: a
@@ -1733,6 +1743,39 @@ void LagrangianDualSolver::get_dual_solution( Configuration * solc )
   }
 
  }  // end( LagrangianDualSolver::get_dual_solution )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::get_dual_direction( Configuration * dirc )
+{
+ if( ! LagrDual )
+  throw( std::logic_error(
+    "LagrangianDualSolver::get_dual_direction: Lagrangian Dual not formed" ) );
+
+ f_direction_value = std::numeric_limits< double >::quiet_NaN();
+
+ ComponentHold hold( *this );
+ ComponentUnlock unlocked( *this );
+ try {
+  if( InnerSolver->has_dual_solution() ) {
+   violation_to_multipliers();
+   f_direction_value = certificate_value( dirc , true );
+   }
+
+  if( std::isnan( f_direction_value ) ) {
+   InnerSolver->get_var_solution();
+   f_direction_value = certificate_value( dirc , true );
+   }
+
+  if( ! std::isnan( f_direction_value ) )
+   write_relaxed_duals();
+  }
+ catch( ... ) {
+  unlocked.relock();  // a component it cannot lock nests the exception
+  throw;
+  }
+
+ }  // end( LagrangianDualSolver::get_dual_direction )
 
 /*--------------------------------------------------------------------------*/
 
@@ -3071,9 +3114,10 @@ void LagrangianDualSolver::drop_claims( void ) noexcept
 
 /*--------------------------------------------------------------------------*/
 
-void LagrangianDualSolver::write_Lagrangian_solution( Index b ,
-						      Configuration * cfg ,
-						      bool dual )
+double LagrangianDualSolver::write_Lagrangian_solution( Index b ,
+							Configuration * cfg ,
+							bool dual ,
+							bool costs )
 {
  // the component may have to be solved, as compute() does
  take_components_over();
@@ -3091,8 +3135,11 @@ void LagrangianDualSolver::write_Lagrangian_solution( Index b ,
     "the master problem, hence it cannot be solved alone (set bit 3 of "
     "intDoEasy)" ) );
 
+ double value = 0;
  std::optional< BlockLock > owned;  // an easy component stays locked
  Solver::LentId lent;               // given back before the lock
+ std::vector< std::vector< std::pair< double , double > > > original;
+ bool swapped = false;  // true while original has the costs of the component
 
  // however this ends the component gets back its costs and its father, and
  // the Solver that solving it may have registered is recorded; the father,
@@ -3108,6 +3155,8 @@ void LagrangianDualSolver::write_Lagrangian_solution( Index b ,
   };
  const auto restore = [ & ]() {
   try {
+   if( swapped )
+    lbf->swap_original_costs( original );
    if( ! iBCopy )
     record_inner_Solvers( b , before );
    if( easy || ( ! iBCopy ) )
@@ -3142,16 +3191,23 @@ void LagrangianDualSolver::write_Lagrangian_solution( Index b ,
    set_father( ib , lbf , true );
    }
 
+  if( ! costs ) {
+   lbf->swap_original_costs( original );
+   swapped = true;
+   }
+
   // the Solver of an easy component is used here only: the data may have
   // changed since then with the same multipliers
   auto slv = component_solver( b );
-  if( easy || lbf->lazy_inner_BlockSolverConfig_pending() || ( ! slv ) ||
-      ( ! lbf->computed_at_current_point() ) ||
+  if( easy || swapped || lbf->lazy_inner_BlockSolverConfig_pending() ||
+      ( ! slv ) || ( ! lbf->computed_at_current_point() ) ||
       ( slv->get_int_par( intMaxSol ) > 1 ) ||
       ( ! slv->has_var_solution() ) ) {
    solve_component( b , inner_time_left() );
    slv = component_solver( b );
    }
+
+  value = f_max ? lbf->get_upper_estimate() : lbf->get_lower_estimate();
 
   // this is also needed for its side effect: the LagBFunction forgets that
   // the inner Block holds a linearization of the global pool, or it could
@@ -3186,7 +3242,109 @@ void LagrangianDualSolver::write_Lagrangian_solution( Index b ,
  if( iBCopy )
   v_component[ b ]->map_back_solution( ib , nullptr , cfg );
 
+ return( value );
+
  }  // end( LagrangianDualSolver::write_Lagrangian_solution )
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< ColVariable * > LagrangianDualSolver::multipliers( void ) const
+{
+ std::vector< ColVariable * > lambda;
+ for( auto & l :
+      *( LagrDual->get_static_variable_v< ColVariable >( "Lambda_s" ) ) )
+  lambda.push_back( &l );
+ for( auto & l :
+      *( LagrDual->get_dynamic_variable< ColVariable >( "Lambda_d" ) ) )
+  lambda.push_back( &l );
+ return( lambda );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::violation_to_multipliers( void )
+{
+ get_var_solution_held( nullptr , false );
+
+ // it is the gradient of the Lagrangian function in the multipliers, whose
+ // terms have the weights of the components and the signs of the rows
+ const auto lambda = multipliers();
+ for( auto l : lambda )
+  l->set_value( 0 );
+ for( const auto & [ l , b ] :
+      static_cast< LinearFunction * >(
+	static_cast< FRealObjective * >( LagrDual->get_objective() )
+	  ->get_function() )
+	->get_v_var() )
+  l->set_value( b );
+ for( auto lbf : v_LBF )
+  for( Index i = 0 ; i < lbf->get_num_active_var() ; ++i ) {
+   const auto l = static_cast< ColVariable * >( lbf->get_active_var( i ) );
+   const auto g = lbf->get_Lagrangian_term( i );
+   g->compute();
+   l->set_value( l->get_value() + g->get_value() );
+   }
+
+ // the direction along which the Lagrangian Dual improves, within the signs
+ // that the multipliers can have
+ for( auto l : lambda )
+  l->set_value( std::clamp( f_max ? -l->get_value() : l->get_value() ,
+			    l->get_lb() , l->get_ub() ) );
+
+ }  // end( LagrangianDualSolver::violation_to_multipliers )
+
+/*--------------------------------------------------------------------------*/
+
+double LagrangianDualSolver::certificate_value( Configuration * cfg ,
+						bool dual )
+{
+ const auto NaN = std::numeric_limits< double >::quiet_NaN();
+
+ // the proof has no scale, but the tolerances of the Solver of the components
+ // have one: the largest multiplier is made 1
+ const auto lambda = multipliers();
+ double largest = 0;
+ for( auto l : lambda )
+  largest = std::max( largest , std::abs( l->get_value() ) );
+ if( largest == 0 )
+  return( NaN );
+ for( auto l : lambda )
+  l->set_value( l->get_value() / largest );
+
+ double value = 0;
+ double size = 0;
+ auto add = [ & ]( double term ) {
+  value += term;
+  size += std::abs( term );
+  };
+
+ const auto obj = static_cast< LinearFunction * >(
+   static_cast< FRealObjective * >( LagrDual->get_objective() )
+     ->get_function() );
+ for( const auto & [ l , b ] : obj->get_v_var() )
+  add( b * l->get_value() );
+ double acc = ( obj->get_num_active_var() + f_nsb ) *
+	      std::numeric_limits< double >::epsilon();
+ try {
+  for( Index b = 0 ; b < f_nsb ; ++b ) {
+   add( write_Lagrangian_solution( b , cfg , dual , false ) -
+	v_LBF[ b ]->get_constant_term() );
+   acc = std::max( acc , component_solver( b )->get_dbl_par( dblFAccSol ) );
+   }
+  }
+ catch( const std::logic_error & ) {
+  // a component is unbounded, or it cannot be solved alone, or it refuses to
+  // have its costs changed, as a ThermalUnitBlock with a reference schedule
+  return( NaN );
+  }
+
+ // a value within the accuracy of its own terms proves nothing: if (B) has
+ // one solution only the right one is 0, and a Solver can make it positive
+ if( f_max )
+  value = -value;
+ return( value > acc * size ? value : NaN );
+
+ }  // end( LagrangianDualSolver::certificate_value )
 
 /*--------------------------------------------------------------------------*/
 

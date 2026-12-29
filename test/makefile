@@ -15,7 +15,8 @@ NAME = LagrangianDualSolver_unit_test partial_solution_test \
 	delta_cutoff_test proximal_inplace_test exception_safety_test \
 	shared_components_test stop_cut_test primal_stages_test easy_duals_test \
 	reweight_test component_lock_test copy_weights_test \
-	concurrent_compute_test holders_test lagrangian_solution_test
+	concurrent_compute_test holders_test lagrangian_solution_test \
+	dual_direction_test
 
 # basic directory
 DIR = .
@@ -134,6 +135,9 @@ $(DIR)/holders_test: $(MOBJ) $(DIR)/test_holders.o
 $(DIR)/lagrangian_solution_test: $(MOBJ) $(DIR)/test_lagrangian_solution.o
 	$(CC) -o $@ $(DIR)/test_lagrangian_solution.o $(MOBJ) $(MLIB) $(SW)
 
+$(DIR)/dual_direction_test: $(MOBJ) $(DIR)/test_dual_direction.o
+	$(CC) -o $@ $(DIR)/test_dual_direction.o $(MOBJ) $(MLIB) $(SW)
+
 # dependencies: every .o from its .cpp + every recursively included .h- - - -
 
 # include directives
@@ -187,6 +191,9 @@ $(DIR)/test_holders.o: $(DIR)/test_holders.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 $(DIR)/test_lagrangian_solution.o: $(DIR)/test_lagrangian_solution.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_dual_direction.o: $(DIR)/test_dual_direction.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 # distclean target- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

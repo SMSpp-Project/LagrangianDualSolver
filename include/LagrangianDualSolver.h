@@ -1923,6 +1923,59 @@ public:
  void get_dual_solution( Configuration * solc = nullptr ) override;
 
 /*--------------------------------------------------------------------------*/
+ /// true if compute() has found that the original problem is empty
+ /** See get_dual_direction(), which may still find no direction. */
+
+ bool has_dual_direction( void ) override {
+  return( ( f_status == kInfeasible ) && InnerSolver->has_var_solution() );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// writes multipliers that prove that the original problem is empty
+ /** Any multipliers where the Lagrangian function with the costs at 0 is
+  * positive (negative for a maximization problem) prove that no solution
+  * satisfies the relaxed constraints, along with the duals of each sub-Block
+  * for its Lagrangian subproblem there. They are, in this order,
+  *
+  * - the violation of the relaxed constraints at the convexified solution,
+  *   which on an empty problem goes to that of minimal norm, along which the
+  *   Lagrangian Dual is unbounded whatever the costs are;
+  *
+  * - the multipliers at which the inner Solver has stopped, whose value is
+  *   beyond that of any solution, but which also have to pay for the costs;
+  *
+  * scaled so that the largest is 1. The value has to be more than the
+  * largest dblFAccSol of the Solver of the sub-Block times the sum of the
+  * absolute values of its terms. The duals of the relaxed constraints are
+  * written only if either is a proof, and has_dual_direction_value() says if
+  * it is. Neither is when the inner Solver has found the Lagrangian Dual
+  * unbounded in its master problem alone, as a BundleSolver with only "easy"
+  * components does, or when a sub-Block refuses to have its costs changed.
+  *
+  * \p dirc is what the Solver of each sub-Block is given for its duals. The
+  * dual values of a sub-Block whose Solver has none are left as they are,
+  * but get_dual_direction_value() counts it in all the same. */
+
+ void get_dual_direction( Configuration * dirc = nullptr ) override;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ bool has_dual_direction_value( void ) override {
+  return( ! std::isnan( f_direction_value ) );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the value of the Lagrangian function, with the costs at 0, there
+ /** Always positive, and always the constant of the cut that the multipliers
+  * give [see CDASolver::get_dual_direction_value()]: it is computed out of
+  * the solution of the Lagrangian subproblems, whether or not their Solver
+  * has duals. */
+
+ OFValue get_dual_direction_value( void ) override {
+  return( f_direction_value );
+  }
+
+/*--------------------------------------------------------------------------*/
 
  bool new_var_solution( void ) override {
   return( InnerSolver->new_dual_solution() );
@@ -1940,11 +1993,7 @@ public:
 
   bool has_var_direction( void ) override { return( true ); }
 
-  bool has_dual_direction( void ) override { return( true ); }
-
   void get_var_direction( Configuration *dirc = nullptr ) override {}
-
-  void get_dual_direction( Configuration *dirc = nullptr ) override {}
 
   virtual bool new_var_direction( void ) override { return( false ); }
   
@@ -2950,6 +2999,9 @@ FRowConstraint * constraint_with_index( Index i ) {
 
  int f_status;      ///< the value returned by the last compute()
 
+ /// the value of the last get_dual_direction(), NaN if it has found none
+ double f_direction_value = std::numeric_limits< double >::quiet_NaN();
+
  bool f_max;        ///< true if (B) was a max problem, false otherwise
 
  BoxSolver * f_box = nullptr;  ///< the BoxSolver of box_bound()
@@ -3366,9 +3418,27 @@ FRowConstraint * constraint_with_index( Index i ) {
   * the multipliers must be those of the bound already. \p cfg is what the
   * Solver is given for the duals, and map_back_solution() if the sub-Block
   * is a copy. An "easy" component is owned for the time of the call, during
-  * which it is not a son of the master problem. */
+  * which it is not a son of the master problem.
+  *
+  * With \p costs == false the component is solved with its costs at 0.
+  * Returns the bound of the Solver on the value of the LagBFunction. */
 
- void write_Lagrangian_solution( Index b , Configuration * cfg , bool dual );
+ double write_Lagrangian_solution( Index b , Configuration * cfg , bool dual ,
+				   bool costs = true );
+
+ /// all the Lagrangian multipliers, those of static constraints first
+ std::vector< ColVariable * > multipliers( void ) const;
+
+ /// the violation of the relaxed constraints becomes the multipliers
+ /** That of the convexified solution, which is written in the components. */
+
+ void violation_to_multipliers( void );
+
+ /// the value of the multipliers as a proof that f_Block is empty
+ /** NaN if they are none [see get_dual_direction()]; \p cfg and \p dual are
+  * those of write_Lagrangian_solution(). The multipliers are scaled. */
+
+ double certificate_value( Configuration * cfg , bool dual );
 
  /// writes the duals that \p slv has found for the b-th component
  void write_component_duals( Index b , CDASolver * slv , Configuration * cfg );
