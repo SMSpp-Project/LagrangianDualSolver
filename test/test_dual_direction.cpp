@@ -40,7 +40,11 @@
  *
  * - then D changes, from a value where the Block is empty to one where it is
  *   not, and compute() gives the optimal value: no trace is left of the
- *   costs at 0.
+ *   costs at 0, nor of the value of the direction.
+ *
+ * Last, with D = 3.4, intPushCostToOwner == 0 and a cost in a sub-Block of the
+ * component of x_0, which stays when the others are 0, compute() does not
+ * return kInfeasible, wherever it stops.
  */
 
 /*--------------------------------------------------------------------------*/
@@ -308,6 +312,11 @@ static int run( std::size_t h , bool max )
 	      << " with value " << v << " and not 7" << std::endl;
     ++failures;
     }
+   if( solver->has_dual_direction_value() ) {
+    std::cout << name << ": the value of the direction is still there"
+	      << std::endl;
+    ++failures;
+    }
    }
 
   bsc->apply( pb.root );
@@ -315,6 +324,55 @@ static int run( std::size_t h , bool max )
   delete pb.root;
   if( failures < 0 )
    break;
+  }
+
+ return( failures );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a cost in a sub-Block of a component is not a proof, returns the failures
+
+static int run_sub_cost( bool max )
+{
+ int failures = 0;
+ for( int it = 1 ; it <= 10 ; ++it ) {
+  auto bsc = dynamic_cast< BlockSolverConfig * >(
+    Configuration::deserialize( "BSPar-dir.txt" ) );
+  if( ! bsc ) {
+   std::cout << "BSPar-dir.txt does not hold a BlockSolverConfig" << std::endl;
+   return( 1 );
+   }
+
+  auto pb = make_problem( 3.4 , max , -1 );
+  auto father =
+    static_cast< AbstractBlock * >( pb.root->get_nested_Blocks().front() );
+  auto b = new OwnBlock( father );
+  father->add_nested_Block( b );
+  auto w = new ColVariable;
+  b->add_static_variable( *w , "w" );
+  owned( b->get_static_variable_groups() , w );
+  auto box = new BoxConstraint( b , w , 1 , 2 );
+  b->add_static_constraint( *box , "box" );
+  owned( b->get_static_constraint_groups() , box );
+  auto of = new FRealObjective(
+    b , new LinearFunction( { { w , max ? -10.0 : 10.0 } } ) );
+  of->set_sense( max ? Objective::eMax : Objective::eMin );
+  b->set_objective( of );
+
+  bsc->apply( pb.root );
+  bsc->clear();
+  const auto solver = pb.root->get_registered_solvers().front();
+  solver->set_par( solver->int_par_str2idx( "intPushCostToOwner" ) , 0 );
+  solver->set_par( Solver::intMaxIter , it );
+  if( solver->compute() == Solver::kInfeasible ) {
+   std::cout << "cost in a sub-Block" << ( max ? ", max" : ", min" )
+	     << ": kInfeasible after " << it << " iterations" << std::endl;
+   ++failures;
+   }
+
+  bsc->apply( pb.root );
+  delete bsc;
+  delete pb.root;
   }
 
  return( failures );
@@ -339,6 +397,8 @@ int main( void )
    break;
   failures += f + run( h , true );
   }
+
+ failures += run_sub_cost( false ) + run_sub_cost( true );
 
  if( failures )
   std::cout << failures << " checks failed" << std::endl;

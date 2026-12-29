@@ -1467,6 +1467,7 @@ int LagrangianDualSolver::compute( bool changedvars )
     }
    }
 
+  f_direction_value = std::numeric_limits< double >::quiet_NaN();
   set_conditional_bound( true );
   res = InnerSolver->compute( changedvars );
 
@@ -1478,6 +1479,7 @@ int LagrangianDualSolver::compute( bool changedvars )
    violation_to_multipliers();
    if( ! std::isnan( certificate_value( nullptr , false ) ) )
     res = kUnbounded;
+   InnerSolver->get_var_solution();  // the multipliers it has stopped at
    }
   }
  catch( ... ) {
@@ -1769,6 +1771,7 @@ void LagrangianDualSolver::get_dual_direction( Configuration * dirc )
 
   if( ! std::isnan( f_direction_value ) )
    write_relaxed_duals();
+  InnerSolver->get_var_solution();  // the multipliers it has stopped at
   }
  catch( ... ) {
   unlocked.relock();  // a component it cannot lock nests the exception

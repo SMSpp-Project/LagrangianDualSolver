@@ -1944,8 +1944,8 @@ public:
   * for its Lagrangian subproblem there. They are, in this order,
   *
   * - the violation of the relaxed constraints at the convexified solution,
-  *   which on an empty problem goes to that of minimal norm, along which the
-  *   Lagrangian Dual is unbounded whatever the costs are;
+  *   which on an empty problem goes, if the inner Solver is a proximal
+  *   bundle, to that of minimal norm, which is always a proof;
   *
   * - the multipliers at which the inner Solver has stopped, whose value is
   *   beyond that of any solution, but which also have to pay for the costs;
@@ -1956,7 +1956,8 @@ public:
   * written only if either is a proof, and has_dual_direction_value() says if
   * it is. Neither is when the inner Solver has found the Lagrangian Dual
   * unbounded in its master problem alone, as a BundleSolver with only "easy"
-  * components does, or when a sub-Block refuses to have its costs changed.
+  * components does, or when a sub-Block refuses to have its costs changed,
+  * or has sub-Block with costs and intPushCostToOwner == 0.
   *
   * \p dirc is what the Solver of each sub-Block is given for its duals. The
   * dual values of a sub-Block whose Solver has none are left as they are,
@@ -1972,10 +1973,10 @@ public:
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// the value of the Lagrangian function, with the costs at 0, there
- /** Always positive, and always the constant of the cut that the multipliers
-  * give [see CDASolver::get_dual_direction_value()]: it is computed out of
-  * the solution of the Lagrangian subproblems, whether or not their Solver
-  * has duals. */
+ /** Always positive. CDASolver::get_dual_direction_value() need not be the
+  * constant of the cut that the multipliers give, but here it is: it is
+  * computed out of the solution of the Lagrangian subproblems, whether or not
+  * their Solver has duals. */
 
  OFValue get_dual_direction_value( void ) override {
   return( f_direction_value );
