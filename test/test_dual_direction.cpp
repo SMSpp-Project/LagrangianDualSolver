@@ -244,8 +244,10 @@ static int check( CDASolver * solver , const Problem & pb , double D ,
   fail( "the multipliers are " + std::to_string( y ) + " and " +
 	std::to_string( z ) );
 
+ // the value is out of the bounds of Gurobi, which Gurobi 14.0 gives 2.4e-9
+ // above L at D = 3.501
  const double L = y * D - P * z - 2 * std::max( 0.0 , y - z ) - 2 * y;
- if( ( value <= 0 ) || ( std::abs( value - L ) > 1e-9 ) )
+ if( ( value <= 0 ) || ( std::abs( value - L ) > 1e-7 ) )
   fail( "the value is " + std::to_string( value ) + " and not " +
 	std::to_string( L ) );
  if( std::abs( value - sum ) > 1e-5 )  // within the tolerance of the duals
