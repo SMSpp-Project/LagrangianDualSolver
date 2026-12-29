@@ -1,0 +1,76 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - BSPar-lock.txt  - - - - - - - - - - - - - - -
+#
+# A txt description of the BlockSolverConfig of the PrimalProximalHeur of
+# test_exception_safety.cpp: a PrimalProximalHeur with PPHCfg-sol.txt on
+# copies of the sub-Block, whose binary Variable only in the Constraint
+# are penalized, so that it adds them to the Objective of the sub-Block of
+# the Block, and a TripwireSolver of the tester, which throws on a
+# Modification it receives while armed. The tester takes them in this
+# order.
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+BlockSolverConfig  # exact type of the Configuration object
+
+0  # the BlockSolverConfig is not a "differential" one
+
+2  # number of (the names of) Solver in this BlockSolverConfig
+
+# now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
+PrimalProximalHeur  # name of 1st Solver
+TripwireSolver      # name of 2nd Solver
+
+2  # number of ComputeConfig in this BlockSolverConfig
+
+# now all the ComputeConfig
+# 1st ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# that of PPHCfg-sol.txt on copies of the sub-Block, with intPenConstrBins
+
+*PPHCfg-sol.txt +
+
+1  # f_diff == 1 ==> only the entries listed below are changed
+
+2  # number of integer parameters
+
+# now all the integer parameters
+int_LDSlv_iBCopy  1  # the sub-Block are copied
+intPenConstrBins  1  # binary Variable only in the Constraint penalized
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+*  # [none]
+
+# 2nd ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+*  # [none]
+
+# end of 2nd ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - -
+# end of BlockSolverConfig - - - - - - - - - - - - - - - - - - - - - - - - -
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - END BSPar-lock.txt  - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

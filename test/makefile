@@ -12,7 +12,10 @@
 
 # module name
 NAME = LagrangianDualSolver_unit_test partial_solution_test \
-	delta_cutoff_test proximal_inplace_test
+	delta_cutoff_test proximal_inplace_test exception_safety_test \
+	shared_components_test stop_cut_test primal_stages_test easy_duals_test \
+	reweight_test component_lock_test copy_weights_test \
+	concurrent_compute_test holders_test lagrangian_solution_test
 
 # basic directory
 DIR = .
@@ -98,6 +101,39 @@ $(DIR)/delta_cutoff_test: $(MOBJ) $(DIR)/test_delta_cutoff.o
 $(DIR)/proximal_inplace_test: $(MOBJ) $(DIR)/test_proximal_inplace.o
 	$(CC) -o $@ $(DIR)/test_proximal_inplace.o $(MOBJ) $(MLIB) $(SW)
 
+$(DIR)/exception_safety_test: $(MOBJ) $(DIR)/test_exception_safety.o
+	$(CC) -o $@ $(DIR)/test_exception_safety.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/shared_components_test: $(MOBJ) $(DIR)/test_shared_components.o
+	$(CC) -o $@ $(DIR)/test_shared_components.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/stop_cut_test: $(MOBJ) $(DIR)/test_stop_cut.o
+	$(CC) -o $@ $(DIR)/test_stop_cut.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/primal_stages_test: $(MOBJ) $(DIR)/test_primal_stages.o
+	$(CC) -o $@ $(DIR)/test_primal_stages.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/easy_duals_test: $(MOBJ) $(DIR)/test_easy_duals.o
+	$(CC) -o $@ $(DIR)/test_easy_duals.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/reweight_test: $(MOBJ) $(DIR)/test_reweight.o
+	$(CC) -o $@ $(DIR)/test_reweight.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/component_lock_test: $(MOBJ) $(DIR)/test_component_lock.o
+	$(CC) -o $@ $(DIR)/test_component_lock.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/copy_weights_test: $(MOBJ) $(DIR)/test_copy_weights.o
+	$(CC) -o $@ $(DIR)/test_copy_weights.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/concurrent_compute_test: $(MOBJ) $(DIR)/test_concurrent_compute.o
+	$(CC) -o $@ $(DIR)/test_concurrent_compute.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/holders_test: $(MOBJ) $(DIR)/test_holders.o
+	$(CC) -o $@ $(DIR)/test_holders.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/lagrangian_solution_test: $(MOBJ) $(DIR)/test_lagrangian_solution.o
+	$(CC) -o $@ $(DIR)/test_lagrangian_solution.o $(MOBJ) $(MLIB) $(SW)
+
 # dependencies: every .o from its .cpp + every recursively included .h- - - -
 
 # include directives
@@ -118,6 +154,39 @@ $(DIR)/test_delta_cutoff.o: $(DIR)/test_delta_cutoff.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 $(DIR)/test_proximal_inplace.o: $(DIR)/test_proximal_inplace.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_exception_safety.o: $(DIR)/test_exception_safety.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_shared_components.o: $(DIR)/test_shared_components.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_stop_cut.o: $(DIR)/test_stop_cut.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_primal_stages.o: $(DIR)/test_primal_stages.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_easy_duals.o: $(DIR)/test_easy_duals.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_reweight.o: $(DIR)/test_reweight.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_component_lock.o: $(DIR)/test_component_lock.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_copy_weights.o: $(DIR)/test_copy_weights.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_concurrent_compute.o: $(DIR)/test_concurrent_compute.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_holders.o: $(DIR)/test_holders.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_lagrangian_solution.o: $(DIR)/test_lagrangian_solution.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 # distclean target- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

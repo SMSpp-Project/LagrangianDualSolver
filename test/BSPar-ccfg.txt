@@ -1,0 +1,44 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - BSPar-ccfg.txt  - - - - - - - - - - - - - - -
+#
+# A txt description of the BlockSolverConfig of the module test for
+# str_LagBF_CCfg: two LagrangianDualSolver, the first with LDCfg.txt, whose
+# LagBFunction keep intPoolSides 0, the second with LDCfg-sides.txt, whose
+# LagBFunction get intPoolSides 1 from LBFCfg-sides.txt. The tester reads
+# intPoolSides from the LagBFunction of the Lagrangian Dual of each of them,
+# in this order.
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+BlockSolverConfig     # exact type of the Configuration object
+
+0  # the BlockSolverConfig is not a "differential" one
+
+2  # number of (the names of) Solver in this BlockSolverConfig
+
+# now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
+LagrangianDualSolver  # name of 1st Solver
+LagrangianDualSolver  # name of 2nd Solver
+
+2  # number of ComputeConfig in this BlockSolverConfig
+
+# now all the ComputeConfig
+# 1st ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# that of LDCfg.txt, with no str_LagBF_CCfg
+
+*LDCfg.txt
+
+# end of 1st ComputeConfig  - - - - - - - - - - - - - - - - - - - - - - - - -
+
+# 2nd ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# that of LDCfg-sides.txt, with str_LagBF_CCfg LBFCfg-sides.txt
+
+*LDCfg-sides.txt
+
+# end of 2nd ComputeConfig  - - - - - - - - - - - - - - - - - - - - - - - - -
+# end of BlockSolverConfig  - - - - - - - - - - - - - - - - - - - - - - - - -
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - END BSPar-ccfg.txt  - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

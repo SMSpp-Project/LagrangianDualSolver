@@ -64,7 +64,7 @@ LgDSLVH := $(LgDSLVH) $(MILPSH)
 
 # external libraries for LagrangianDualSolver (those of MILPSolver, and
 # Torch for LagrangianDualRelaxationSolverML)
-LgDSLVLIB = $(MILPSLIB) $(libTorchLIB)
+LgDSLVLIB = $(MILPSLIB) $(LgDSLVPLGLIB)
 
 # the objects as the shared libraries of the module and of those whose
 # objects it takes [see SMS++/lib/makefile-shared]

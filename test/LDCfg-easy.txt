@@ -1,0 +1,51 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - LDCfg-easy.txt  - - - - - - - - - - - - - - -
+#
+# The ComputeConfig of the LagrangianDualSolver of test_easy_duals.cpp [see
+# BSPar-easy.txt and BSPar-easy-duals.txt]: that of LDCfg-sol.txt, whose
+# BundleSolver treats every component as easy and saves the dual values of
+# their RowConstraint and ColVariable at each solution of the master problem.
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+*LDCfg-sol.txt +
+
+1  # f_diff == 1 ==> only the parameters listed below are changed
+
+1  # number of integer parameters
+
+# now all the integer parameters
+intDoEasy  7  # easy components, with the duals of their rows and columns
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+* # [none]
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - END LDCfg-easy.txt  - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

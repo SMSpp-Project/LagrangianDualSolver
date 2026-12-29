@@ -1,0 +1,52 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - -  LBFCfg-full.txt  - - - - - - - - - - - - - - -
+#
+# A wrong ComputeConfig of the LagBFunction, named by LDCfg-full.txt:
+# intPoolSides 1 as LBFCfg-sides.txt, but not differential, so that every
+# other parameter of the LagBFunction would go back to its default;
+# str_LagBF_CCfg refuses it.
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+ComputeConfig # exact type of the Configuration object
+
+0  # f_diff == 0 ==> all non-provided parameters are set to the
+   # default value
+
+1  # number of integer parameters
+
+# now all the integer parameters
+intPoolSides           1  # the global pool follows the sides
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - -  END LBFCfg-full.txt  - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

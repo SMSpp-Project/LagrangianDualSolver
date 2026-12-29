@@ -25,9 +25,118 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   term in the sub-Block but has latent ones, both at the start and for the
   rows added later
 
+- `holders_test` (CMake and makefile), with `BSPar-nest.txt`,
+  `InnerBSCfg-nest.txt`, `BSPar-subgraft.txt`, `InnerBSCfg-subgraft.txt`,
+  `BSPar-graft.txt`, `InnerBSCfg-graft.txt`, `LDCfg-graft.txt` and
+  `LDCfg-hold.txt`, in which a `LagrangianDualSolver` inside another one
+  sees the weight of a component changed while it computes, the weights of
+  components whose `Solver` moves a sub-`Block` of theirs under a `Block`
+  of its own, as `BendersBFunction` does with its subproblems, change
+  while they are with their father and while they are held, and two
+  `LagrangianDualSolver` share components that a `Solver` of theirs moves
+  under a `Block` of its own, as `BendersDecompositionSolver` does with its
+  master
+
+- `concurrent_compute_test` (CMake and makefile), with `BSPar-race.txt` and
+  `LDCfg-gate.txt`, in which two `LagrangianDualSolver` on the same `Block`
+  compute in two threads, their inner `Solver` checking that the
+  components are held by the one that computes
+
+- `vstr_LDSl_LagrSol` of `LagrangianDualSolver`: in the sub-`Block` whose
+  `classname()` it lists, `get_var_solution()` writes an optimal solution of
+  their Lagrangian subproblem at the multipliers of the bound, rather than
+  that of the convexified problem, which need not satisfy the relaxed
+  constraints; empty by default; `lagrangian_solution_test` checks it, with
+  one `LagrangianDualSolver` of `BSPar-lagr.txt` per case
+
+- with `vstr_LDSl_LagrSol`, `get_dual_solution()` writes the duals of the
+  easy components of those classes at the multipliers of the bound, rather
+  than those of the last master problem, which are left, and the log says
+  so, if the `Solver` of the component gives none; `lagrangian_solution_test`
+  checks them
+
+- `reweight_test` (CMake and makefile), which solves the Lagrangian Dual of
+  a small linear program, changes the weights of a component, or of its
+  sub-`Block`, with `set_weight()` and solves it again, the bound having to
+  be the optimal value with the new weights, as a solve from scratch gives
+
+- `easy_duals_test` (CMake and makefile), which solves a small linear
+  program whose components are all easy in the `BundleSolver` and checks
+  that `get_dual_solution()` throws without `int_InnerS_WVarSCfg` and that
+  with it the duals of the components give a valid cut
+
+- `str_LagBF_CCfg`, the file of a `ComputeConfig` (or of a "meta" one, by
+  the `classname()` of the inner `Block`, as `str_LagBF_BSCfg`) that
+  `set_Block()` applies to every `LagBFunction` after its
+  `BlockSolverConfig`, e.g., `intPoolSides` 1; only the parameters that the
+  `LagBFunction` keeps for itself may be in it, and `set_par()` reads and
+  checks the file, throwing `std::invalid_argument` and keeping the previous
+  one if it cannot be read, is not a differential `ComputeConfig`, has an
+  "extra" `Configuration`, sets another parameter or names a `strChkCfg`
+  that cannot be read
+
+- `intPoolLog`, which at the end of each `compute()` writes in the log one
+  line with the entries of the global pools of the `LagBFunction` that
+  followed a change of the sides and those that a change of the inner
+  `Block` made invalid, whence deleted, since the previous line
+
+- `test_lagbf_ccfg()` and `test_parameter_indices()` in
+  `LagrangianDualSolver_unit_test`, with `BSPar-ccfg.txt`,
+  `LDCfg-<case>.txt` and `LBFCfg-<case>.txt`
+
+- `stop_cut_test`, which stops the Lagrangian Dual of a small linear
+  program at its iteration limit and checks that the cut made of the bound
+  and of the duals of the components is below the value at other
+  capacities, with the components evaluated last at the returned
+  multipliers by the BundleSolver or solved there again by
+  `get_dual_solution()`
+
 - `test/makefile`, which builds `LagrangianDualSolver_unit_test`,
   `partial_solution_test`, `delta_cutoff_test` and `proximal_inplace_test`
   with `BundleSolver`
+
+- `strImproveBSC` of `PrimalProximalHeur`: a Solver (say, a local search)
+  that starts from the incumbent, the best solution found since
+  `set_Block()`, runs at the end of the first `compute()` and then only at
+  the end of a `compute()` where the incumbent has improved since its last
+  run, also where `intHeurFreq` of `LagrangianDualRelaxationSolver` skips
+  the heuristic; the Solver is made once and kept until the next
+  `set_Block()`, so that what it keeps between calls (a pool of solutions)
+  survives; off by default
+
+- `intImproveAfter` and `dblImproveAfter` of `PrimalProximalHeur`: the
+  first run of the improvement of `strImproveBSC` waits for more than
+  `intImproveAfter` calls to `compute()` and for `dblImproveAfter` seconds
+  since `set_Block()`, so that a branch-and-bound does not spend the time
+  of a local search at the root of an instance it closes fast; 0, the
+  default, runs it at the first call as before
+
+- `strRINSBSC`, `intRINSFreq` and `dblRINSAgreeTol` of `PrimalProximalHeur`:
+  every `intRINSFreq` calls to `compute()` since `set_Block()`, and when the
+  incumbent has improved, the restricted problem where the binaries whose
+  value in the convexified solution is within `dblRINSAgreeTol` of that in
+  the incumbent are fixed to it, the others free, is solved by the Solver of
+  `strRINSBSC` with the incumbent as MIP start (RINS of Danna, Rothberg and
+  Le Pape), e.g., a `:MILPSolver` with a limit on the nodes; off by default
+
+- `intRecoveryStart` of `PrimalProximalHeur`: the stages of the primal
+  recovery of `strRecoveryBSC` start from the best solution found so far,
+  written into the Variables they do not fix and taken back after the
+  Solver has run: the stage "free" whatever the Solver is, the stages
+  "full" and "ones" when it is not a `:MILPSolver`, so that a heuristic that
+  improves the point the Variables hold starts from it
+
+- `intRecoveryPrices` of `PrimalProximalHeur`: before each primal recovery
+  the current Lagrangian multipliers are written as the duals of the
+  relaxed constraints, by `write_relaxed_duals()` of
+  `LagrangianDualSolver`, the last part of `get_dual_solution()`, which
+  solves nothing
+
+- `strRecoveryBCfg` of `PrimalProximalHeur`: the restricted problems of the
+  primal recovery of `strRecoveryBSC` are solved on a copy of the Block
+  configured by this BlockConfig, e.g., with the rows that the formulation
+  of the Lagrangian Dual leaves out, the fixings of the Block carried over
+  to the copy by position and its solution mapped back; off by default
 
 - `strNodeISCfg` of `LagrangianDualRelaxationSolver`, the file of a
   `ComputeConfig` that the inner `Solver` is given at every `compute()` after
@@ -66,6 +175,97 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a node that it solves
 
 ### Changed
+
+- the identity lent to the `BoxSolver` of `box_bound()`, and that lent to
+  the `LagBFunction` while `set_Block()` holds the `Block`, are lent, and
+  given back, by `Solver::LentId`, the latter also when an exception leaves
+
+- the protected type `LagrangianDualSolver::ModLock` is gone: the active
+  locks on the queue of the `Modification`, also those of
+  `PrimalProximalHeur`, are taken by the `FlagLock` of SMS++, which does the
+  same
+
+- the `BoxSolver` of the conditional bound of the Lagrangian Dual (see
+  `box_bound()`) is attached to the inner `Block` of each `LagBFunction`
+  for its `compute()` only, and no longer registered and unregistered, so
+  that the `Solver` of the `LagBFunction` is not taken for a new one at each
+  `compute()` (see `Block::get_Solver_version()` in SMS++)
+
+- the comments say that with `int_LDSlv_iBCopy` a change of a sub-`Block`
+  reaches its copy only through its `map_forward_Modification()`, which
+  maps the physical `Modification` and not the abstract ones, so that a
+  change made to the abstract representation of the sub-`Block` alone is
+  not seen by the Lagrangian Dual
+
+- `get_dual_solution()` throws `std::logic_error` when the dual solution of
+  a component that the inner Solver handles as an easy one is asked for
+  (with `nullptr`, or by any `Configuration` choosing it) and
+  `int_InnerS_WVarSCfg` is not a valid index into `vstr_LDSl_Cfg`: those
+  duals are written only by `get_var_solution()` of the inner Solver with a
+  `Configuration` asking for them, and before they were silently left with
+  the values they had, say NaN, which `InvestmentFunction` then rejected;
+  the duals of the relaxed constraints alone need no such `Configuration`
+  (since SMS++ 0.9.0)
+
+- `intPoolLog` comes after `intRecursive` and `str_LagBF_CCfg` after
+  `str_LDBlck_BSCfg`, so the indices of the parameters of the inner `Solver`
+  [see `int_par_lds()` and `str_par_lds()`] and those of the derived
+  classes (`PrimalProximalHeur`, `LagrangianDualRelaxationSolver`,
+  `LagrangianDualRelaxationSolverML`) shift by one; by name nothing changes
+
+- with `intRecursive`, the weight of the `Block`s relaxed above a component
+  (e.g., the probability of the scenario of a unit) is put on the component
+  itself, times its own weight, while its `LagBFunction` holds it, and the
+  own weight is given back with the component to its father; before, it was
+  the weight of the `LagBFunction`, which the master problem of a
+  `BundleSolver` did not see, so that such a component could not be easy:
+  now the recursive dual of `TSSB_EC_CO_Test_TUB.nc4` has its units easy
+  (since SMS++ 0.9.0)
+
+- `get_dual_solution()` solves again a component with no dual solution, or
+  with one of another point, also after kStopIter and kStopTime, with no
+  time limit after kStopTime, so that the dual solution is at the
+  multipliers of the bound whatever `compute()` has returned [see
+  `CDASolver::has_dual_solution()`]; before, no component was solved again
+  after a stop, and its duals could be those of the last trial point
+
+- breaking: the weight of the Variable of a `Block` is renamed its
+  constraints weight [see `Block::set_constraints_weight()`], with no alias
+  for the old names: `LagrangianDualSolver::variable_weight()` is
+  `constraints_weight()` and `handles_variable_weight()` is
+  `handles_constraints_weight()`
+
+- the documentation of `LagrangianDualSolver` gives the convexified
+  relaxation it solves as a formula and cites Geoffrion 1974 for it, and
+  says that `int_LDSlv_NNMult` acts on the relaxed inequality rows alone, the
+  multiplier of an equality row being free with either value
+
+- the documentation of `PrimalProximalHeur` writes the proximal term of
+  `dbl_penaltyFactor`, its linearization on the binary variables and the
+  three attempts of the primal recovery as formulae, and says that 0, the
+  default, changes no cost
+
+- the documentation of `LagrangianDualRelaxationSolver` gives the product
+  score of `eStrongBranching` and the estimate of the pseudocosts of
+  `intBranchEstimate` as formulae, with their sources (Achterberg 2007,
+  Benichou et al. 1971), and that of `LagrangianDualRelaxationSolverML`
+  gives its listwise loss as a formula and cites Kingma and Ba 2015 for Adam
+
+- the message of `set_Block()` for a `ConeConstraint` of the relaxed
+  `Block`, which was refused as a static or dynamic Constraint that is not
+  a `FRowConstraint`, now names the cone, whose multiplier would lie in the
+  dual cone
+
+- `LagrangianDualRelaxationSolver` chooses the variable to branch upon, runs
+  strong branching, writes `strStrongLog`, learns the pseudocosts and gives
+  the estimates of the children through the `BranchingRule` of SMS++, which
+  holds the code that it had, with the same results; the candidates, the
+  evaluation of a child and the `LagrangianChange` of the children stay in
+  it
+- the Solver of `strRecoveryBSC` of `PrimalProximalHeur` may be any
+  Solver, since only its primal solution is read; that of
+  `strWarmStartBSC`, whose dual solution starts the multipliers, must still
+  be a `CDASolver`
 
 - `intMaxThread` of `PrimalProximalHeur` follows the convention of
   `ThinComputeInterface`: it counts the threads of the consensus recovery
@@ -109,7 +309,446 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   installed next to it, by Boost.DLL instead of `dladdr()` and
   `GetModuleHandleExW()`, with no test on the operating system
 
+- the makefiles put `LagrangianDualRelaxationSolverML` in the plugin
+  `obj/libLagrangianDualSolverML.so`, as CMake puts it in
+  `LagrangianDualSolverML`, so that the library of the module and whoever
+  links it need no Torch, which is loaded only when that Solver is asked
+  for [see `SMSppSOplugin` in `lib/makefile-shared` of SMS++]
+
 ### Fixed
+
+- the testers of `test` delete the `Objective` and the containers of the
+  `AbstractBlock` they build, which an `AbstractBlock` does not delete
+
+- `PrimalProximalHeur::set_Block()` deletes the warm-start `Solver` of
+  `intWarmStartOnce` also when its `set_Block()` or `compute()` throws,
+  where it was leaked, keeping the components it might have taken
+
+- `PrimalProximalHeur` (and `LagrangianDualRelaxationSolver`) reads again
+  the coefficients of the `Objective` of the components after a change of
+  them made while the components are with their father, whose
+  `Modification` `LagrangianDualSolver::add_Modification()` keeps aside for
+  the `LagBFunction` out of the queue: it kept the costs read before, so
+  that `remove_penalty_terms()` wrote them back in the `Objective` of the
+  sub-`Block`, undoing the change for the `Solver` that came after it, and
+  the value of a recovered solution was that of the old costs, which a
+  `BranchAndXSolver` took as optimal. The battery of
+  `GeneralizedAssignmentBlock` with `-K` changing the costs checks it, and
+  so does `proximal_inplace_test`, whose `BSPar-prox.txt` attaches a
+  `LagrangianDualSolver` after the `PrimalProximalHeur`: the cost of a
+  component changes between two `compute()`, and the bound of the
+  `LagrangianDualSolver` has to be the optimum with the new cost
+
+- `cleanup_LagrDual()`, i.e., each `set_Block()` after the first one and
+  the destructor, deletes the `FRealObjective` of the Lagrangian Dual and
+  of its sub-`Block`, and with the latter the `LagBFunction` of the
+  components, and `set_Block()` tells the Lagrangian Dual to delete the
+  containers of the Lagrangian variables: an `AbstractBlock` deletes
+  neither the `Objective` given to it by `set_objective()` nor a container
+  it has not been told how to dispose of, and all of them were leaked
+  (`LagrangianDualSolver_unit_test` counts the live allocations around two
+  `set_Block()` and the detach, with the sub-`Block` evicted and copied,
+  and deletes what it builds in memory)
+
+- a `set_Block()` that throws, as it does for a `Block` it refuses, takes
+  apart what it has made of the Lagrangian Dual, gives the evicted
+  components back to their fathers and leaves the `Solver` without a
+  `Block`: a throw after the first `LagBFunction` and before the last one
+  left null entries in `v_LBF`, on which the destructor called
+  `set_inner_block()` and `set_lazy_inner_BlockSolverConfig()`, and
+  components under a lost `LagBFunction`, with the sub-`Block` of the
+  Lagrangian Dual of the failing component lost too; with the sub-`Block`
+  copied, any throw before the `UpdateSolver` are made had the destructor
+  read an empty `v_US`, and a copy that the `BlockConfig` of its component
+  refused was not deleted; `cleanup_LagrDual()` skips what has not been
+  made (`LagrangianDualSolver_unit_test` refuses a `Block` before any
+  `LagBFunction` is made, once part of them are and once all are, with the
+  sub-`Block` evicted and copied, and deletes the `Solver`)
+
+- `cleanup_LagrDual()` gives back the claim on the components that
+  `hold_components()` adds also when what puts the components back throws:
+  the claim stayed, and the next claims of the `Solver` registered nothing
+
+- a `set_Block()` out of memory at any of its allocations leaves the
+  components with their fathers: a `LagBFunction` made and not yet in
+  `v_LBF`, or one whose constructor threw, kept its component, and the
+  vectors of the components held made in part had `cleanup_LagrDual()`
+  read past their end; the exception of `set_Block()` is the one that goes
+  out also if taking apart throws in turn, and the destructor gives back
+  every claim on the components still standing
+  (`LagrangianDualSolver_unit_test` makes each allocation of
+  `set_Block()` throw `std::bad_alloc` in turn, and another `Solver` has
+  to take the components once the first one is deleted)
+
+- `set_Block()` deletes the default `BlockSolverConfig` and `BlockConfig`
+  of the previous `Block` before reading `str_LagBF_BSCfg` and
+  `str_LagBF_BCfg` again, which it leaked at each call, and forgets the
+  "meta" `BlockSolverConfig` too, which it kept using after
+  `str_LagBF_BSCfg` had become a plain one; the `LagBFunction` have clones
+  of them, never these objects (`LagrangianDualSolver_unit_test`, with
+  `BSPar-reread.txt`, `LDCfg-meta.txt`, `LDCfg-plain.txt`,
+  `InnerBSCfg-meta.txt` and `InnerBSCfg-count.txt`)
+
+- the destructor deletes what `LagrangianDualSolver` owns (the inner
+  `Solver`, the `BoxSolver` of `box_bound()`, the `BlockConfig` and
+  `BlockSolverConfig` of the Lagrangian Dual and of its sub-`Block`, the
+  `ComputeConfig` of `str_LagBF_CCfg`, the `Configuration` of
+  `vstr_LDSl_Cfg`): it only detached the `Solver`, and
+  `guts_of_destructor()`, which deletes them, was never called; a new
+  `str_LDSlv_ISName` deletes the inner `Solver` it replaces, which was
+  only unregistered
+
+- `compute()` of `PrimalProximalHeur` and of
+  `LagrangianDualRelaxationSolver` hold the mutex of the `Solver` from
+  their start (the former took it only for the proximal iterations, the
+  latter not at all), so that two threads cannot change their own state
+  (the consensus recovery, the record of the bound of the node, the
+  pseudocosts) at the same time [see `Solver::compute()`]
+
+- the `BoxSolver` by which `box_bound()` bounds the value of each
+  component has the identity of the `LagrangianDualSolver` (or the one lent
+  to it), which may own the component, since `BoxSolver::compute()` now
+  `lock()`s its `Block` unless its identity owns it: without it, the bound
+  of a `PrimalProximalHeur` on a `Block` owned by the entity whose identity
+  is lent to it found the component locked
+  (`test_copy_weights.cpp`, case "identity lent")
+
+- `ComponentsLock`, which owns the components one by one when
+  `Block::lock()` refuses the root, throws `std::logic_error`, releasing
+  what it took, on a component that `Block::lock()` refuses because this
+  thread read-locks it, instead of going on and writing it while readers
+  of other threads may be reading it; a component owned for writing by
+  another entity of this thread is still left to it, as that one is not
+  running; `component_lock_test` checks both
+
+- `PrimalProximalHeur` writes the proximal term, takes it off and writes
+  the true costs in the `Objective` of the components, and moves the
+  `LagBFunction` from their father and back, with the components owned
+  (`ComponentsLock`, now a protected type of `LagrangianDualSolver`): it
+  locked `f_Block` only while processing the `Modification`, so that
+  another thread could change, or read, a component meanwhile; and
+  `LagrangianDualSolver::compute()` locks the components again, after the
+  inner `Solver`, before their `LagBFunction` give them back their
+  original costs, rather than after
+
+- `PrimalProximalHeur`, and hence `LagrangianDualRelaxationSolver`, hands
+  the `Modification` it processes to `LagrangianDualSolver` as well, which
+  it did not do whenever there are static binary `Variable` (i.e., the
+  proximal iterations run): a change of the sides or of the coefficients
+  of a relaxed row, a relaxed row added or removed, a change of the
+  constant of a relaxed `Block` or of the weight of a component never
+  reached the Lagrangian Dual, which was solved, before the first solve or
+  after it, with the rows it had been built with; the stored solutions are
+  checked again also after a change of a relaxed `Block`, with their value
+  under the current `Objective`. `LagrangianDualSolver` processes a list of
+  `Modification` with the new protected `process_Modification_list()`,
+  which `process_outstanding_Modification()`, now protected, calls on the
+  whole queue; `delta_cutoff_test` changes the side of the relaxed row
+  before the first solve and after it
+
+- `compute()` keeps the `Block` locked until the end, after the components
+  are given back, and only unlocks the components while the inner `Solver`
+  runs, for their `LagBFunction` to lock them, as it did already when its
+  caller owned the `Block`: it unlocked the `Block` before the inner
+  `Solver` ran, so that another `Solver` of the `Block` computing in
+  another thread (say, another relaxation of a node of
+  `BranchAndXSolver`, which computes them in parallel) could lock it, and
+  find the components under the `LagBFunction` and with the Lagrangian
+  costs, and another `LagrangianDualSolver` on the `Block` with
+  `intRecursive` could hold the sub-`Block` of the components while they
+  were held; `concurrent_compute_test`, with `BSPar-overlap.txt`, checks
+  that a thread reading the `Block`, the caller of the second one and a
+  second one whose components are the sub-`Block` of those of the first
+  wait for it
+
+- a `Solver` of a component that holds it under a `Block` of its own, as
+  `BendersDecompositionSolver` does with its master, and that is
+  unregistered while the component is with its father (suspended by
+  another `LagrangianDualSolver` that shares the components, or
+  unregistered and deleted by whoever changes the `BlockSolverConfig` of
+  the component) disposes of that `Block`, which the
+  `LagrangianDualSolver` still recorded as the father of the component
+  while it holds it: its next `compute()`, or its detachment, made the
+  component the son of a deleted `Block`, and a suspension unregistered a
+  deleted `Solver`. The `Solver` of a component that are no longer
+  registered to it are forgotten (`forget_gone_Solvers()`), and the
+  component is then held by its `LagBFunction`, under which the `Solver`
+  find it when they are registered again; the suspended `Solver` are
+  registered again before the `Solver` is detached with the components
+  held
+
+- an exception crossing `PrimalProximalHeur::compute()` leaves the
+  `Solver` unlocked, the binaries fixed by the primal recovery, by the RINS
+  and by the consensus recovery free again, the `Variable` written with a
+  starting point (or a MIP start) with their values back, the proximal term
+  off the inner objectives (which, with `int_LDSlv_iBCopy` 0, get back the
+  original ones), the inner `Solver` with its cutoffs and time limit back,
+  and the auxiliary `Solver` and the copy of the `Block` deleted: before,
+  it left the mutex taken and all of this half done;
+  `copy_weights_test` makes `compute()` throw midway, through a
+  `strRecoveryBCfg` that is not a `BlockConfig`, and checks what is left
+
+- `PrimalProximalHeur::compute()` removes, at the end of each penalized
+  iteration, the event handler it gives the inner `Solver` for it, which
+  referred to the variables of that iteration: the handlers piled up, one
+  per penalized iteration, and those of the past iterations and calls were
+  still called with references to variables no longer there
+
+- `LagrangianDualRelaxationSolver` counts a `GroupModification` that may
+  change the region also when it is delivered within its `compute()`,
+  `apply()` or `branch()`, since the thread that closes the channel
+  delivers with it the `Modification` that other threads have issued into
+  the channel, so that a node could be fenced by a bound of a region that
+  is no longer there; `delta_cutoff_test` unfixes a variable from another
+  thread into a channel that the `Solver` closes in its `apply()`
+
+- the copy of the `Block` on which `PrimalProximalHeur` solves the
+  restricted problems of the primal recovery and of the RINS
+  (`strRecoveryBCfg`) is made with the `Block` `read_lock()`-ed with the
+  identity of the `Solver`, unless it owns it already, and
+  `std::runtime_error` is thrown if it cannot: `compute()` gives the
+  `Block` back after processing the `Modification`, and `get_R3_Block()`
+  then read it with no lock while another `Solver` could write it;
+  `copy_weights_test` checks a `Block` owned by the entity whose identity
+  is lent, one owned by another entity of the same thread, and that a free
+  one is left free
+
+- `LagrangianDualRelaxationSolver` counts the `Modification` that may
+  change the region also while `intDeltaCutOff` is 0, so that a node
+  recorded before is not fenced, when it is 1 again, by a bound of a region
+  that has changed in between; `add_Modification()` no longer reads
+  `intDeltaCutOff`, which another thread may be setting;
+  `delta_cutoff_test` unfixes a variable while it is 0
+
+- With `intDeltaCutOff`, `LagrangianDualRelaxationSolver` counts a
+  `Modification` that may change the region and that another thread issues
+  while its `compute()`, `apply()` or `branch()` runs, which it ignored as
+  its own, so that a node could be fenced by a bound of a region that is no
+  longer there; only those issued on the thread of the call are its own,
+  and the bound is recorded with the region at the start of the solve
+  (assuming that the thread runs nothing else meanwhile, as a pool that
+  lent it to the task of another `Solver` would do);
+  `delta_cutoff_test` unfixes a variable from another thread while the
+  `Solver` is held in its `apply()`
+
+- two `LagrangianDualSolver` with `int_LDSlv_iBCopy` 0 that share some
+  components no longer hold them at the same time: `compute()` unlocks the
+  `Block` while the inner `Solver` runs, and another one computing in
+  another thread moved the components under its own `LagBFunction`, so
+  that the first one recorded the wrong father when it gave them back.
+  Each one now claims the components before it holds them, and the second
+  waits until the first gives them back, or throws `std::runtime_error` if
+  waiting could deadlock (its caller owns the `Block`, or the first one is
+  in the same thread)
+
+- `LagrangianDualSolver::set_log()`, and that of `PrimalProximalHeur`,
+  give the log also to the Solver of the sub-Blocks, through
+  `LagBFunction::set_inner_log()` of SMS++, which gives it also to those
+  that the BlockSolverConfig of the `LagBFunction` registers only at its
+  first `compute()`; before, only the inner Solver had it, and the Solver
+  of the sub-Blocks logged nothing even when a tool gave the log to the
+  Solver of each sub-Block (`-v3`), since they did not exist yet
+
+- the copy of a sub-`Block` that `LagrangianDualSolver` makes with
+  `int_LDSlv_iBCopy`, and the copy of the `Block` on which
+  `PrimalProximalHeur` solves the restricted problems of the primal
+  recovery with `strRecoveryBCfg`, are given by `copy_weights()` the
+  weights of the `Objective` and the constraints weights of all the
+  sub-`Block`, at any depth, and not only those of the copied `Block`
+  (which `PrimalProximalHeur` did not give either): `get_R3_Block()` does
+  not carry them, and the copy was a problem in which every sub-`Block`
+  counted once; `copy_weights_test` checks both with weights other than 1
+  below the copied `Block`. The weights are given once the abstract
+  `Variable` of the copy are generated (that of `int_LDSlv_iBCopy` after
+  its `BlockConfig`), since some sub-`Block` may only appear then, and a
+  copy of a `Block` with weights on them would be refused;
+  `copy_weights_test` also checks it with a `Block` whose sub-`Block` are
+  made by `generate_abstract_variables()`
+
+- `LagrangianDualSolver::compute()` holds its mutex by a
+  `std::unique_lock< Solver >` taken before the components are held and
+  unlocked, so that they are locked again and released under it, while
+  before both happened after `unlock()`, when another thread could already
+  run `compute()` and unlock them with the same identity; a component that
+  another owner of the same thread has taken while the inner Solver ran,
+  and that cannot therefore be locked again, makes `compute()`,
+  `has_var_solution()`, `get_var_solution()` and `get_dual_solution()`
+  throw `std::runtime_error` also when they are leaving by an exception of
+  the inner Solver, which is nested into it (by `std::throw_with_nested()`)
+  rather than letting the failure go unnoticed until a later `unlock()` of
+  the `Block` threw half way with its mutex taken; `component_lock_test`
+  checks it, and `get_dual_solution()` names itself, not
+  `get_var_solution()`, when the Lagrangian Dual is not formed
+
+- `LagrangianDualSolver::set_Block()` gives the lock of the `Block` back
+  also when it refuses the `Block` by an exception, which left it locked
+  forever, and so do `LagrangianDualRelaxationSolver::get_Solution()` and
+  `get_true_solution()` when writing the solution throws (by the
+  `BlockLock` of SMS++); the last two no longer give back the lock of an
+  owner that owns the `Block` already, and throw `std::runtime_error` when
+  it cannot be locked; they lock it with the identity of the `Solver` [see
+  `Solver::id()`], and `delta_cutoff_test` checks both cases
+
+- The components that `LagrangianDualSolver` unlocks for its inner
+  `Solver` while it keeps `f_Block` locked are checked when they are locked
+  again: one that cannot be (because another entity has taken it
+  meanwhile) throws `std::runtime_error` at once, unless an exception is
+  already leaving, rather than making a later `unlock()` of `f_Block` throw
+
+- `PrimalProximalHeur` solves the components of its consensus recovery on
+  the threads that the process can create, the calling one included, when it
+  cannot create all of those that `intMaxThread` asks for
+  (`std::system_error`); before, the process ended in `std::terminate()`
+
+- `PrimalProximalHeur::solve_restricted()`, which writes the true costs
+  over the proximal term in the `Objective` of each component before the
+  restricted problem of a primal recovery (RINS, the improvement, the stages
+  of `strRecoveryBSC`), does so without the father of the `LagBFunction`, as
+  `add_penalty_terms()` and `remove_penalty_terms()` do: forwarded to the
+  `Block`, these `Modification` reached the other `LagrangianDualSolver`
+  attached to it, which from then on did not see the changes that followed
+  (say, of the capacities of a `GeneralizedAssignmentBlock`) and solved the
+  old problem
+
+- `PrimalProximalHeur` and `LagrangianDualRelaxationSolver` work on the
+  components of the decomposition, i.e., with `intRecursive` on the leaves
+  at which it stops, and no longer on the children of the `Block`: when
+  these had no `Variable` of their own (say, `MMCFNetworkDesignBlock` in
+  the per-arc formulation, whose binaries are in the knapsacks two levels
+  below) the heuristic had no `Variable` and the branching nothing to
+  branch upon. Each component is weighted with the weights of the `Block`
+  relaxed above it (`LagrangianDualSolver::component_weight()`), and the
+  value of a solution has the constant terms of all of them
+  (`relaxed_constant()`); with `intRecursive` off nothing changes
+
+- `LagrangianDualRelaxationSolver` never branches upon a continuous
+  variable, whatever its group: a component with continuous variables
+  (say, the knapsack of an arc of `MMCFNetworkDesignBlock`, whose items are
+  the flows and whose last is the design variable) made them candidates,
+  and a fractional flow was branched upon by fixing it to 0 or 1
+
+- `PrimalProximalHeur::process_outstanding_Modification()` takes the queue
+  of the `Modification` under `f_mod_lock` and gives it back before
+  processing it: `initialize()` with `intPenConstrBins` adds `Variable` to
+  the `Objective` of the sub-`Block`, whose `Modification` came back to
+  `add_Modification()` and spun forever on the lock held, and an exception
+  (of `add_variable()`, of `write()` on a fixed `Variable`) left it held;
+  the `Modification` taken go back to the queue if it throws, and the
+  stored solutions not yet checked stay there; `compute()` gives back the
+  `Block` and the mutex of the `Solver` if that throws, which were left
+  taken, and sizes the vector of the binary `Variable` after the
+  `Modification`, which may change their number, while it was sized before
+  them and written past its end; with a test in `exception_safety_test`
+
+- the active locks on the queue of the `Modification` of
+  `LagrangianDualSolver` are given back also when an operation under them
+  throws (say, the `std::bad_alloc` of a `push_back()`), by a scoped lock
+
+- with the sub-`Block` not copied, the father of the components, and the
+  count of the holds of the components that `add_Modification()` reads,
+  are changed by `set_Block()`, `compute()`, `get_var_solution()` and
+  `get_dual_solution()`, and when the Lagrangian Dual is dismantled, only
+  with the components owned, by the caller or else by this Solver for the
+  time of the change: they were changed after `set_Block()` and
+  `compute()` had unlocked the `Block`, by `get_var_solution()` and
+  `get_dual_solution()` without locking it, and the count was changed
+  outside the change of the fathers, so that a `Modification` issued
+  meanwhile by another thread in a component it owned read a father being
+  written, or a component held with the count of one given back, and was
+  lost or seen twice; `component_lock_test` (CMake and makefile) checks
+  that `get_var_solution()` and `get_dual_solution()` wait while another
+  thread owns the `Block`
+
+- `partial_solution_test`, `delta_cutoff_test`, `proximal_inplace_test`,
+  `exception_safety_test`, `shared_components_test` and `stop_cut_test`,
+  whose files solve the sub-Block and the master problem with
+  `GRBMILPSolver`, end with code 77, which `ctest` counts as a skip, in a
+  build without Gurobi, where they failed
+
+- with the sub-`Block` copied (`int_LDSlv_iBCopy` 1) the `UpdateSolver`
+  that forwards the `Modification` of each sub-`Block` to its copy is
+  unregistered from the sub-`Block`, where it is registered, and deleted
+  when the Lagrangian Dual is dismantled: it was looked for in the copy, and
+  therefore stayed registered to the sub-`Block`, so that the first change
+  of it after the `LagrangianDualSolver` was detached was forwarded to a
+  deleted copy (e.g., closing arcs of an `MCFBlock` of a depot of a
+  `PublicTransportBlock` after a `LagrangianDualSolver` had been registered
+  to it and detached crashed)
+
+- `LagrangianDualSolver`, `PrimalProximalHeur`,
+  `LagrangianDualRelaxationSolver` and `LagrangianDualRelaxationSolverML`
+  keep in view all the `set_par()` and `get_*_par()` of their base, by index
+  and by name, which those they redefine hid when the class is the static
+  type of the call (e.g., `set_par( "intMaxIter" , 5 )` did not compile)
+
+- `get_dual_solution()` solves a component again at the multipliers it
+  returns also when the dual solution of its Solver is of another point
+  [see `LagBFunction::computed_at_current_point()`], as it is when the inner
+  Solver has not evaluated it last there (e.g., a `BundleSolver` with
+  `intFrcLstSS` 0): those duals, together with the value at the returned
+  multipliers, gave no valid linearization, and an `InvestmentFunction`
+  over a `LagrangianDualSolver` stopped at a wrong design
+
+- with the sub-`Block` as components (`int_LDSlv_iBCopy` 0) shared by several
+  `LagrangianDualSolver`, the inner `Solver` of an idle one no longer queue
+  the `Modification` of the Lagrangian costs that another writes there, which
+  they never processed: `compute()` suspends them (un-registered, not
+  deleted) and their own `LagrangianDualSolver` registers them again at its
+  next `compute()` or before being detached, within the part of `compute()`
+  that an exception leaves unlocked; `shared_components_test` checks it with
+  two different configurations, one of which has a `Solver` that throws on
+  any `Modification` while the other computes; only the components that the
+  two share are suspended, and a `Solver` whose reload throws is detached
+  again, so that the next `compute()` reloads it from scratch rather than
+  registering it half-loaded
+
+- `compute()` unlocks the `LagrangianDualSolver` when the `Block` cannot be
+  locked and when the inner `Solver` throws, putting back first the original
+  objective of the sub-`Block` if they are not copied; detaching the
+  `LagrangianDualSolver` (and its destructor) no longer throws when the
+  `Block` is owned by another entity of the same thread, but puts the
+  sub-`Block` back without owning it
+
+- the Doxygen of `PrimalProximalHeur::set_par( string )` lists
+  `strRecoveryBSC`, for which "-" stands for the empty string
+- `get_lb()` and `get_ub()` of `LagrangianDualSolver` and
+  `PrimalProximalHeur` (hence of `LagrangianDualRelaxationSolver`) give the
+  infinity of `Solver.h` after `compute()` returned `kInfeasible` (+INF for
+  a minimization, -INF for a maximization) or `kUnbounded` (the opposite)
+  [see `LagrangianDualSolver::proven_bound()`]; before, they gave the bound
+  of the inner `Solver`, e.g., -INF with `kInfeasible` for a minimization
+  when the `BundleSolver` had stopped with no evaluation
+- a change of a relaxed row that carries a `Variable` of a component, e.g.,
+  of an easy component that the inner `BundleSolver` keeps in its master
+  between two `compute()`, no longer throws "Variable belonging to wrong
+  Block": the component of the `Variable` is found from the component
+  itself, not by walking its fathers up to the Lagrangian Dual
+
+- `PrimalProximalHeur::compute()` and
+  `LagrangianDualRelaxationSolver::compute()` return `kOK` when the best
+  feasible solution is within `dblRelAcc` of the bound and the Lagrangian Dual
+  has stopped with `kLowPrecision` (e.g., on an inexact oracle), whose bound is
+  valid all the same: they returned `kLowPrecision`, and the node of a
+  Branch-and-Bound was not taken as solved
+- an integral convexified solution of `PrimalProximalHeur` that fails the
+  feasibility check once its binary variables are rounded is passed to the
+  primal recovery of `strRecoveryBSC`, binaries fixed, instead of being
+  discarded: the linearizations weighted next to nothing leave a dust on the
+  continuous variables (e.g., a rate on an arc that is not used) far below
+  the accuracy of the Lagrangian Dual, and a node of a Branch-and-Bound whose
+  bound was already the optimum stayed unresolved for it
+
+- while the components are with their father, a `GroupModification` that
+  bunches up the changes of several of them, or of them and of the father,
+  as the one of a channel the father opens on itself, is split, each change
+  going to the `LagBFunction` of its component; it all went to the
+  component of its first change, whose `LagBFunction` threw "mod is from
+  unknown Block", e.g., on the ranged changes of the transportation costs
+  of a `CapacitatedFacilityLocationBlock` in its knapsack formulation
+
+- with the `makefile`, `PrimalProximalHeur` finds its default
+  `RecoveryCfg.txt` in the source tree from whatever directory the program
+  runs in, and not only from the one it was compiled from
 
 - `PrimalProximalHeur` on the sub-Block themselves (`int_LDSlv_iBCopy` 0)
   no longer leaves wrong costs to the other Solver of the Block: the

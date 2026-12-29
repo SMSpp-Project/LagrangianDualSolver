@@ -171,8 +171,12 @@ necessary to create the `../extlib/makefile-paths` out of the
 `extlib/makefile-default-paths-*` for your OS `*` and edit the relevant bits
 (commenting out all the rest).
 
-The makefile in `test/` builds the four testers of the module, including
-`BundleSolver` (and thus `MILPSolver`) besides the core SMS++ library.
+The makefile in `test/` builds the fourteen testers of the module,
+including `BundleSolver` (and thus `MILPSolver`) besides the core SMS++
+library. All but `LagrangianDualSolver_unit_test`,
+`concurrent_compute_test` and `holders_test` solve their sub-Block and the
+master problem with `GRBMILPSolver`, and without it all of them but
+`primal_stages_test` end with code 77, which `ctest` counts as a skip.
 
 Check the [SMS++ installation wiki](https://gitlab.com/smspp/smspp-project/-/wikis/Customize-the-configuration#location-of-external-libraries)
 for further details.

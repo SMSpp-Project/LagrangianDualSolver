@@ -24,6 +24,8 @@
 
 #include <cmath>
 
+#include "BlockInspection.h"
+
 #include "BlockSolverConfig.h"
 
 #include "LagrangianDualSolver.h"
@@ -40,9 +42,21 @@
 
 #include <algorithm>
 
+#include <condition_variable>
+
+#include <exception>
+
 #include <memory>
 
+#include <mutex>
+
+#include <optional>
+
+#include <set>
+
 #include <string>
+
+#include <thread>
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- MACROS ----------------------------------*/
@@ -160,6 +174,58 @@ static const char * row_kind_name( unsigned char kind )
  }
 
 /*--------------------------------------------------------------------------*/
+
+namespace {
+
+// unlocks \p block, unless nullptr, for \p id when it goes; a component
+// that ComponentUnlock could not lock again, which some other entity of this
+// thread owns, makes Block::unlock() throw, which is not let out while
+// another exception, the one that says so, leaves the scope of the object
+class BlockUnlock {
+ public:
+ BlockUnlock( Block * block , void * id ) : f_block( block ) , f_id( id ) ,
+  f_exceptions( std::uncaught_exceptions() ) {}
+ ~BlockUnlock() noexcept( false ) {
+  if( ! f_block )
+   return;
+  if( std::uncaught_exceptions() <= f_exceptions )
+   f_block->unlock( f_id );
+  else
+   try {
+    f_block->unlock( f_id );
+    }
+   catch( ... ) {}
+  }
+ BlockUnlock( const BlockUnlock & ) = delete;
+ BlockUnlock & operator=( const BlockUnlock & ) = delete;
+ private:
+ Block * f_block;
+ void * f_id;
+ int f_exceptions;
+ };
+
+// the LagrangianDualSolver that has claimed each component, and the thread
+// in which it did, shared by all of them; whoever waits for a component to
+// be let go sleeps on cv [see LagrangianDualSolver::claim_components()]
+struct Claims {
+ struct Claim {
+  const void * holder;
+  std::thread::id thread;
+  };
+ std::mutex mutex;
+ std::condition_variable cv;
+ std::unordered_map< const Block * , Claim > held;
+ };
+
+Claims & claims( void )
+{
+ static Claims c;
+ return( c );
+ }
+
+}  // end( anonymous namespace )
+
+/*--------------------------------------------------------------------------*/
 /*----------------------------- STATIC MEMBERS -----------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -185,13 +251,47 @@ void LagrangianDualSolver::set_Block( Block * block )
  if( ! f_Block )  // that was actually clearing the Block
   return;         // all done
 
+ // a Block refused, or anything else that throws, leaves no part of the
+ // Lagrangian Dual behind and this Solver detached: the destructor and the
+ // next set_Block() find nothing to take apart. What goes out is the
+ // exception of build_LagrDual(): should taking apart throw in turn (say,
+ // the components claimed by another LagrangianDualSolver), this Solver
+ // keeps the Block, and with it what is left of the Lagrangian Dual, which
+ // set_Block( nullptr ) and the destructor take apart
+ try {
+  build_LagrDual();
+  }
+ catch( ... ) {
+  bool clean = true;
+  try {
+   cleanup_LagrDual( true );
+   }
+  catch( ... ) {
+   clean = false;
+   }
+  if( clean )
+   Solver::set_Block( nullptr );
+  throw;
+  }
+ }  // end( LagrangianDualSolver::set_Block )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::build_LagrDual( void )
+{
  // lock the Block - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  
- bool owned = f_Block->is_owned_by( f_id );
- if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) )
+ // the Block is given back however this method is left, also by one of
+ // the exceptions that refuse a Block below
+ BlockLock lck( f_Block , f_id );
+ if( ! lck )
   throw( std::runtime_error(
                        "LagrangianDualSolver: unable to lock the Block" ) );
+
+ // the identity lent to the LagBFunction while the Block is locked [see
+ // below], taken back however this method is left
+ Solver::LentId lent;
 
  // create the Lagrangian Dual and its sub-Block- - - - - - - - - - - - - - - 
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -227,7 +327,10 @@ void LagrangianDualSolver::set_Block( Block * block )
  for( Index i = 0 ; i < f_nsb ; ++i )
   v_father[ i ] = sb[ i ]->get_f_Block();
 
- // create the default BlockConfig
+ // create the default BlockConfig, dropping that of the previous Block, if
+ // any, which only this object has [see clear_inner_BlockConfig()]
+ delete f_DBCfg;
+ f_DBCfg = nullptr;
  if( ! LagBF_BCfg.empty() ) {
   auto c = Configuration::deserialize( LagBF_BCfg );
   f_DBCfg = dynamic_cast< BlockConfig * >( c );
@@ -244,6 +347,7 @@ void LagrangianDualSolver::set_Block( Block * block )
  blck_to_idx.resize( f_nsb );
  v_LBF.resize( f_nsb );
  v_no_dual.assign( f_nsb , false );
+ v_own_w.assign( f_nsb , 1 );
 
  // first loop: create the sub-Block and their LagBFunction - - - - - - - - -
  // here comes the crucial decision: copy the sub-Block or "evict" them
@@ -251,21 +355,21 @@ void LagrangianDualSolver::set_Block( Block * block )
  Index iW2BCfg = 0;  // index in W2BCfg
  
  for( Index i = 0 ; i < f_nsb ; ++i ) {
-  auto sbi = new AbstractBlock;
-  blck_to_idx[ i ].first = sbi;
-  blck_to_idx[ i ].second = i;
-
   Block * csbi;
+  std::unique_ptr< Block > copy;  // the copy, until the LagBFunction has it
   if( iBCopy ) {  // copying the sub-Block
    csbi = sb[ i ]->get_R3_Block( nullptr );  // the copy R3B
    if( ! csbi )
     throw( std::logic_error( "LagrangianDualSolver::set_Block: sub-Block " +
 			     std::to_string( i ) + " has no R3 Block, "
 			     "int_LDSlv_iBCopy cannot be used" ) );
-   // which is the same problem, the weights of its Objective and of its
-   // Variable comprised
+   copy.reset( csbi );
+   // which is the same problem, the weight of its Objective and its
+   // constraints weight comprised, and those of its sub-Block at any depth
+   // [see below]
    csbi->set_objective_weight( sb[ i ]->get_objective_weight() , eNoMod );
-   csbi->set_variable_weight( sb[ i ]->get_variable_weight() , eNoMod );
+   csbi->set_constraints_weight( sb[ i ]->get_constraints_weight() ,
+                                 eNoMod );
    }
   else         // evicting the sub-Block
    csbi = sb[ i ];  // use the original sub-Block; note that its father
@@ -299,18 +403,63 @@ void LagrangianDualSolver::set_Block( Block * block )
    delete cBCi;
    }
 
+  // the weights of the sub-Block of the copy at any depth, once its
+  // abstract Variable are generated, since some sub-Block may only appear
+  // then, and hence after its BlockConfig-uration
+  if( iBCopy ) {
+   csbi->generate_abstract_variables();
+   copy_weights( sb[ i ] , csbi );
+   }
+
+  // the weight of the Block above the component [see v_component_w] goes on
+  // the component itself, whose weight multiplies its Objective and not the
+  // Lagrangian term [see LagBFunction::obj_w()], before the LagBFunction
+  // reads it; that of a component given back to its father is the own one
+  // again [see weigh_components()]
+  v_own_w[ i ] = csbi->get_objective_weight();
+  if( v_component_w[ i ] != 1 )
+   csbi->set_objective_weight( v_own_w[ i ] * v_component_w[ i ] ,
+                               eNoMod );
+
   // now construct the LagBFunction; note that doing so may cause the
   // Objective of the inner Block (and therefore the Variable) to be
   // defined because LagBFunction needs it, hence this is only done
   // after the BlockConfig-uration, in particular for the case where the
   // sub-Block is R3B-copied
-  auto lbfi = new LagBFunction( csbi );
+  // the LagBFunction goes at once in v_LBF, where cleanup_LagrDual() finds
+  // it, with its component, if anything below throws, and deletes it if no
+  // Objective has it yet; if it cannot be made, an evicted component is
+  // given back to its father with its own weight
+  LagBFunction * lbfi;
+  try {
+   lbfi = new LagBFunction( csbi );
+   }
+  catch( ... ) {
+   if( ! iBCopy ) {
+    csbi->set_f_Block( v_father[ i ] );
+    if( v_component_w[ i ] != 1 )
+     csbi->set_objective_weight( v_own_w[ i ] , eNoMod );
+    }
+   throw;
+   }
+  v_LBF[ i ] = lbfi;
+  copy.release();  // a copy is the LagBFunction's
 
-  // the weight of the Block above the component [see v_component_w] is that
-  // of the LagBFunction, which as an ancestor of the component multiplies its
-  // Objective and not the Lagrangian term
-  if( v_component_w[ i ] != 1 )
-   lbfi->set_objective_weight( v_component_w[ i ] , eNoMod );
+  // surely now the Objective is defined
+  const bool maxi = ( csbi->get_objective()->get_sense() == Objective::eMax );
+  if( ! i )
+   f_max = maxi;
+
+  // the sub-Block of the Lagrangian Dual, which is given the LagBFunction
+  // inside its Objective once it is in the Lagrangian Dual
+  std::unique_ptr< AbstractBlock > nsbi( new AbstractBlock );
+  LagrDual->add_nested_Block( nsbi.get() );  // add the sub-Block
+  auto sbi = nsbi.release();
+  blck_to_idx[ i ].first = sbi;
+  blck_to_idx[ i ].second = i;
+  auto osbi = new FRealObjective( sbi , lbfi );
+  osbi->set_sense( f_max ? Objective::eMin : Objective::eMax , eNoMod );
+  sbi->set_objective( osbi );
 
   // if the sub-Block are "stealthily stolen" from f_Block rather than
   // copied, reconstruct the link between them and f_Block by setting the
@@ -319,24 +468,17 @@ void LagrangianDualSolver::set_Block( Block * block )
   if( ! iBCopy )
    lbfi->set_f_Block( f_Block );
 
-  // since the Block is locked by f_if, lend the same identity to the
+  // since the Block is locked by f_id, lend the same identity to the
   // LagBFunction in case they need to lock it
-  lbfi->set_id( f_id );
+  lent.add( lbfi , f_id );
 
-  // surely now the Objective is defined: check that all the senses agree
-  if( ! i )
-   f_max = ( csbi->get_objective()->get_sense() == Objective::eMax );
-  else
-   if( f_max != ( csbi->get_objective()->get_sense() == Objective::eMax ) )
-    throw( std::invalid_argument(
+  // check that all the senses agree
+  if( f_max != maxi )
+   throw( std::invalid_argument(
 	      "LagrangianDualSolver: mixed min/max sub-Block Objective" ) );
 
-  v_LBF[ i ] = lbfi;
-  auto osbi = new FRealObjective( sbi , lbfi );
-  osbi->set_sense( f_max ? Objective::eMin : Objective::eMax , eNoMod );
-  sbi->set_objective( osbi );
-
-  LagrDual->add_nested_Block( sbi );  // add the sub-Block
+  if( f_log )  // the log of the Solver of the sub-Block [see set_log()]
+   lbfi->set_inner_log( f_log );
 
   }  // end( for( all the sub-Block )
 
@@ -404,6 +546,36 @@ void LagrangianDualSolver::set_Block( Block * block )
 
  NumVar = 0;
 
+ // a relaxed cone would need a multiplier in the dual cone, which the
+ // Lagrangian dual does not have: it is refused by name
+ auto refuse_cone = []( const BaseGroup & group ) {
+  if( inspection::cone_kind_of( group ) < 0 )
+   return;
+  // an empty group of a cone of the core is named by its type, which is
+  // all that cone_kind_of() reads there
+  std::string name;
+  if( group.get_num_elements() )
+   name = static_cast< const ConeConstraint * >(
+				    group.get_Constraint( 0 ) )->cone_name();
+  else
+   switch( inspection::cone_kind_of( group ) ) {
+    case( ConeConstraint::eSOCone ):
+     name = SOConeConstraint().cone_name();
+     break;
+    case( ConeConstraint::eRotatedSOCone ):
+     name = RotatedSOConeConstraint().cone_name();
+     break;
+    case( ConeConstraint::eExpCone ):
+     name = ExponentialConeConstraint().cone_name();
+     break;
+    default:
+     name = PowerConeConstraint().cone_name();
+    }
+  throw( std::invalid_argument( "LagrangianDualSolver::set_Block: a " +
+				name + " (a ConeConstraint) of the relaxed "
+				"Block cannot be dualized" ) );
+  };
+
  // count and check the static FRowConstraint - - - - - - - - - - - - - - - -
  // meanwhile construct the static dictionaries
 
@@ -426,6 +598,7 @@ void LagrangianDualSolver::set_Block( Block * block )
   for( const auto & group : rb->get_static_constraint_groups() ) {
    if( ! group )
     continue;
+   refuse_cone( *group );
 
    // the group gives its elements one run of contiguous ones at a time,
    // which is what the dictionaries record: the addresses of two arrays of
@@ -452,6 +625,7 @@ void LagrangianDualSolver::set_Block( Block * block )
   for( const auto & group : rb->get_dynamic_constraint_groups() ) {
    if( ! group )
     continue;
+   refuse_cone( *group );
    if( ! group->elements_are< FRowConstraint >() )
     throw( std::invalid_argument(
       "LagrangianDualSolver: dynamic constraint not a FRowConstraint" ) );
@@ -464,9 +638,15 @@ void LagrangianDualSolver::set_Block( Block * block )
  auto Ls = new std::vector< ColVariable >( static_cons );
  auto Ld = new std::list< ColVariable >( NumVar - static_cons );
 
- // pass the Lagrangian variables to the Lagrangian Dual
+ // pass the Lagrangian variables to the Lagrangian Dual, which is told how
+ // to dispose of their containers, as an AbstractBlock deletes only those
+ // [see BaseGroup::set_storage_deleter()]
  LagrDual->add_static_variable( *Ls , "Lambda_s" );
+ LagrDual->get_static_variable_groups().back()->set_storage_deleter(
+					      [ Ls ]( void ) { delete Ls; } );
  LagrDual->add_dynamic_variable( *Ld , "Lambda_d" );
+ LagrDual->get_dynamic_variable_groups().back()->set_storage_deleter(
+					      [ Ld ]( void ) { delete Ld; } );
 
  // scan all FRowConstraints- - - - - - - - - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -704,15 +884,20 @@ void LagrangianDualSolver::set_Block( Block * block )
 
  // since the Block is going to be unlock()-ed, retire the identity from the
  // LagBFunctions
- for( auto lbf : v_LBF )
-  lbf->set_id();
+ lent.give_back();
 
- if( ! owned )
-  f_Block->unlock( f_id );
+ lck.unlock();
 
  // BlockSolverConfig-ure the individual inner Block - - - - - - - - - - - - -
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
- // create the default BlockSolverConfig
+ // create the default BlockSolverConfig, dropping that of the previous
+ // Block, if any, which only this object has (the LagBFunction got clones of
+ // it) and which str_LagBF_BSCfg may have changed since, also from a "meta"
+ // one to a plain one or the other way round
+ delete f_DBSCfg;
+ f_DBSCfg = nullptr;
+ delete f_DBSCfg_map;
+ f_DBSCfg_map = nullptr;
  if( ! LagBF_BSCfg.empty() ) {
   auto c = Configuration::deserialize( LagBF_BSCfg );
   f_DBSCfg = dynamic_cast< BlockSolverConfig * >( c );
@@ -769,6 +954,13 @@ void LagrangianDualSolver::set_Block( Block * block )
   else
    v_LBF[ i ]->set_par( LagBFunction::intInnrSlvr , -1 );
   }
+
+ // ComputeConfig-ure the LagBFunction, with what set_par() has read and
+ // checked already [see str_LagBF_CCfg]
+ if( f_LagBF_CCfg )
+  for( Index i = 0 ; i < f_nsb ; ++i )
+   if( auto cc = LagBF_CCfg_for( v_LBF[ i ]->get_inner_block() ) )
+    v_LBF[ i ]->set_ComputeConfig( cc );
 
  // BlockSolverConfig-ure the Lagrangian Dual Block as a whole - - - - - - - -
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -878,19 +1070,40 @@ void LagrangianDualSolver::set_Block( Block * block )
  // other Solver attached to it [see v_held]
 
  if( ! iBCopy ) {
-  f_comp_index.clear();
-  for( Index i = 0 ; i < f_nsb ; ++i )
-   f_comp_index[ v_component[ i ] ] = i;
-  v_held.assign( f_nsb , nullptr );
-  v_missed.assign( f_nsb , Lst_sp_Mod() );
-  v_reweight.assign( f_nsb , false );
+  // add_Modification() reads v_held, f_held and f_comp_index on the thread
+  // of whoever issues a Modification in a component, who owns it
+  ComponentsLock locked( f_Block , v_component , f_id );
+  // v_held last, and nothing of these if any throws: cleanup_LagrDual()
+  // reads a nonempty v_held as all of them made
+  try {
+   f_comp_index.clear();
+   for( Index i = 0 ; i < f_nsb ; ++i )
+    f_comp_index[ v_component[ i ] ] = i;
+   v_missed.assign( f_nsb , Lst_sp_Mod() );
+   v_reweight.assign( f_nsb , false );
+   v_inner_slvr.assign( f_nsb , {} );
+   v_lbf_slvr.assign( f_nsb , nullptr );
+   v_suspended.assign( f_nsb , false );
+   v_held.assign( f_nsb , nullptr );
+   }
+  catch( ... ) {
+   f_comp_index.clear();
+   v_missed.clear();
+   v_reweight.clear();
+   v_inner_slvr.clear();
+   v_lbf_slvr.clear();
+   v_suspended.clear();
+   v_held.clear();
+   throw;
+   }
+  f_suspended = false;
   f_held = 1;
   release_components();
   }
 
  // and now, finally, all is done
 
- }  // end( LagrangianDualSolver::set_Block )
+ }  // end( LagrangianDualSolver::build_LagrDual )
 
 /*--------------------------------------------------------------------------*/
 
@@ -961,6 +1174,9 @@ void LagrangianDualSolver::set_par( idx_type par , int value )
     throw( std::logic_error( "changing Recursive with registered Block" ) );
    Recursive = bool( value );
    break;
+  case( intPoolLog ):
+   PoolLog = bool( value );
+   break;
   case( intPushCostToOwner ):
    PushCostToOwner = bool( value );
    set_PushCostToOwner();
@@ -988,11 +1204,18 @@ void LagrangianDualSolver::set_par( idx_type par , double value )
 void LagrangianDualSolver::set_par( idx_type par , std::string && value )
 {
  switch( par ) {
+  case( Solver::strLogFileName ):
+   // Own the stream here: set_log() also forwards it to the inner solver,
+   // so PPH and Bundle statistics share the same per-instance log.
+   Solver::set_par( par , std::move( value ) );
+   break;
   case( str_LDSlv_ISName ): {
    std::string tval( SMSpp_classname_normalise( std::move( value ) ) );
    if( ISName != tval ) {
     ISName = tval;
     unregister_inner_Solver();
+    delete InnerSolver;  // owned, as in guts_of_destructor()
+    InnerSolver = nullptr;
     auto ts = new_Solver( ISName );
     InnerSolver = dynamic_cast< CDASolver * >( ts );
     if( ! InnerSolver ) {
@@ -1027,6 +1250,15 @@ void LagrangianDualSolver::set_par( idx_type par , std::string && value )
    break;
   case( str_LDBlck_BSCfg ):
    LDBlck_BSCfg = value;
+   break;
+  case( str_LagBF_CCfg ):
+   // read and checked here, so that a wrong file leaves the previous one
+   if( LagBF_CCfg != value ) {
+    auto c = value.empty() ? nullptr : read_LagBF_CCfg( value );
+    delete f_LagBF_CCfg;
+    f_LagBF_CCfg = c;
+    LagBF_CCfg = std::move( value );
+    }
    break;
   case( str_LDSlv_EndDVCfg ):
    if( EndDVCfg != value ) {
@@ -1087,6 +1319,9 @@ void LagrangianDualSolver::set_par( idx_type par ,
    v_Cfg.resize( FCfg.size() );
    for( Index i = 0 ; i < v_Cfg.size() ; ++i )
     v_Cfg[ i ] = Configuration::deserialize( FCfg[ i ] );
+   break;
+  case( vstr_LDSl_LagrSol ):
+   LagrSol = std::move( value );
    break;
   default:
    InnerSolver->set_par( vstr_par_lds( par ) , std::move( value ) );
@@ -1201,12 +1436,31 @@ void LagrangianDualSolver::apply_inner_ComputeConfig( void )
 
 int LagrangianDualSolver::compute( bool changedvars )
 {
- lock();  // lock the mutex
+ // the mutex is taken before, and given back after, all the objects below,
+ // so that what their destructors do (locking the components again and
+ // releasing them) is under it as well [see ComponentUnlock]
+ std::unique_lock< Solver > guard( *this );
+
+ // the components are claimed before f_Block is locked, so that waiting
+ // for another LagrangianDualSolver to give them back leaves f_Block, and
+ // the components, to its inner Solver [see ComponentClaim]
+ ComponentClaim claim( *this );
 
  bool owned = f_Block->is_owned_by( f_id );
- if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) )
+ if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) ) {
   throw( std::runtime_error(
                        "LagrangianDualSolver: unable to lock the Block" ) );
+  }
+
+ // f_Block stays locked until the call ends, after the components are given
+ // back: while they are held, they are the sons of the LagBFunction and
+ // have the Lagrangian costs, and no other Solver of f_Block, in another
+ // thread, has to see them so; only the components are unlocked while the
+ // inner Solver runs [see ComponentUnlock], for the LagBFunction to lock
+ // them. Hence, an exception, also of process_outstanding_Modification()
+ // refusing a change that is not supported, leaves the Block unlocked, as it
+ // was before the call
+ BlockUnlock unlock_block( owned ? nullptr : f_Block , f_id );
 
  // the components are held for as long as the inner Solver runs, and
  // already while the outstanding Modification are processed: those of the
@@ -1214,20 +1468,7 @@ int LagrangianDualSolver::compute( bool changedvars )
  // [see Block2Index()], which is its father only while it is held
  ComponentHold hold( *this );
 
- // a change that is not supported is refused with an exception, which
- // leaves the Block and this Solver unlocked, as they were before the call
- try {
-  process_outstanding_Modification();
-  }
- catch( ... ) {
-  if( ! owned )
-   f_Block->unlock( f_id );
-  unlock();
-  throw;
-  }
-
- if( ! owned )
-  f_Block->unlock( f_id );
+ process_outstanding_Modification();
 
  /* This is no longer needed, since these Modification happen when
     f_play_dumb == true in the inner LagBFunction
@@ -1244,8 +1485,67 @@ int LagrangianDualSolver::compute( bool changedvars )
 
  ComponentUnlock unlocked( *this );  // for the LagBFunction to lock them
 
- set_conditional_bound( true );
- auto res = InnerSolver->compute( changedvars );
+ // the inner Solver of the components are this Solver's only, and what they
+ // have before the call tells which ones the call adds [see v_inner_slvr]
+ std::vector< std::vector< Solver * > > before;
+
+ // an exception of the inner Solver (say, a std::bad_alloc), or of the
+ // inner Solver of the components when they are registered again [see
+ // take_components_over()], leaves this Solver unlocked and, if iBCopy ==
+ // false, the components with their original objective, as the next Solver
+ // of their father expects them
+ int res;
+ try {
+  if( ! iBCopy ) {
+   take_components_over();
+   before.resize( f_nsb );
+   for( Index i = 0 ; i < f_nsb ; ++i ) {
+    const auto & rs =
+     v_LBF[ i ]->get_inner_block()->get_registered_solvers();
+    before[ i ].assign( rs.begin() , rs.end() );
+    }
+   }
+
+  set_conditional_bound( true );
+  res = InnerSolver->compute( changedvars );
+  }
+ catch( ... ) {
+  // the components are locked again before their objective is written: a
+  // component it cannot lock nests the exception, which is thrown after
+  std::exception_ptr relock;
+  try {
+   unlocked.relock();
+   }
+  catch( ... ) {
+   relock = std::current_exception();
+   }
+  if( ! iBCopy )
+   try {
+    for( auto lbf : v_LBF )
+     lbf->cleanup_inner_objective();
+    for( Index i = 0 ; i < before.size() ; ++i )
+     record_inner_Solvers( i , before[ i ] );
+    }
+   catch( ... ) {}  // the first exception is the one that tells what failed
+  if( relock )
+   std::rethrow_exception( relock );
+  throw;
+  }
+
+ // the components are locked again before their objective is written back
+ // [see LagBFunction::cleanup_inner_objective()]; one that cannot be is
+ // said after
+ std::exception_ptr relock;
+ try {
+  unlocked.relock();
+  }
+ catch( ... ) {
+  relock = std::current_exception();
+  }
+
+ if( ! iBCopy )
+  for( Index i = 0 ; i < before.size() ; ++i )
+   record_inner_Solvers( i , before[ i ] );
 
  grow_components_at_end();
 
@@ -1260,6 +1560,9 @@ int LagrangianDualSolver::compute( bool changedvars )
     */
   }
 
+ if( relock )
+  std::rethrow_exception( relock );
+
  // because the inner Solver is solving the dual of the original Block,
  // the unbounded an unfeasible return states have to be exchanged
  if( res == kUnbounded )
@@ -1270,7 +1573,20 @@ int LagrangianDualSolver::compute( bool changedvars )
 
  f_status = res;
 
- unlock();  // unlock the mutex
+ // what the global pools of the LagBFunction did since the last line
+ if( PoolLog && f_log ) {
+  unsigned long moved = 0;
+  unsigned long purged = 0;
+  for( auto lbf : v_LBF ) {
+   moved += lbf->get_pool_moved();
+   purged += lbf->get_pool_purged();
+   }
+  *f_log << "LagrangianDualSolver: global pools, " << moved - f_pool_moved_log
+         << " entries moved to the new sides, " << purged - f_pool_purged_log
+         << " deleted" << std::endl;
+  f_pool_moved_log = moved;
+  f_pool_purged_log = purged;
+  }
 
  return( res );
 
@@ -1304,7 +1620,8 @@ void LagrangianDualSolver::grow_components_at_end( void )
 
 /*--------------------------------------------------------------------------*/
 
-void LagrangianDualSolver::get_var_solution( Configuration * solc )
+void LagrangianDualSolver::write_var_solution( Configuration * solc ,
+					       bool lagr )
 {
  if( ! LagrDual )
   throw( std::logic_error(
@@ -1312,7 +1629,21 @@ void LagrangianDualSolver::get_var_solution( Configuration * solc )
 
  ComponentHold hold( *this );
  ComponentUnlock unlocked( *this );
+ try {
+  get_var_solution_held( solc , lagr );
+  }
+ catch( ... ) {
+  unlocked.relock();  // a component it cannot lock nests the exception
+  throw;
+  }
 
+ }  // end( LagrangianDualSolver::write_var_solution )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::get_var_solution_held( Configuration * solc ,
+						  bool lagr )
+{
  // pick up the proper Configuration for get_dual_solution(), if any
  Configuration * dcfg = nullptr;
  if( ( WDualSCfg >= 0 ) && ( WDualSCfg < int( v_Cfg.size() ) ) )
@@ -1323,11 +1654,23 @@ void LagrangianDualSolver::get_var_solution( Configuration * solc )
  // LagBFunction
  InnerSolver->get_dual_solution( dcfg );
 
+ lagr = lagr && ( ! LagrSol.empty() );
+
+ // the Lagrangian solutions are at the multipliers of the bound, which need
+ // not be those of the last evaluation
+ if( lagr )
+  InnerSolver->get_var_solution();
+
  // define a lambda that does the solution (computation and) retrieval
  // for a specific sub-Block; mcfg is what map_back_solution() is given if
  // the sub-Block is a copy
- auto getsoli = [ this ] ( Index i , Configuration * mcfg = nullptr )
-  -> void {
+ auto getsoli = [ this , lagr ]( Index i ,
+				Configuration * mcfg = nullptr ) -> void {
+  if( lagr && in_LagrSol( i ) ) {
+   write_Lagrangian_solution( i , mcfg , false );
+   return;
+   }
+
   Index szi = v_LBF[ i ]->get_int_par( C05Function::intGPMaxSz );
   if( ! szi ) {
    // intGPMaxSz == 0 is the conventional flag set by the inner Solver
@@ -1408,12 +1751,12 @@ void LagrangianDualSolver::get_var_solution( Configuration * solc )
   else
    for( Index i = 0 ; i < f_nsb ; ++i )
     getsoli( i );
- 
- }  // end( LagrangianDualSolver::get_var_solution )
+
+ }  // end( LagrangianDualSolver::get_var_solution_held )
 
 /*--------------------------------------------------------------------------*/
 
-CDASolver * LagrangianDualSolver::component_solver( Index b ) const
+Solver * LagrangianDualSolver::component_solver( Index b ) const
 {
  const auto & slvs = v_LBF[ b ]->get_nested_Block( 0 )->
                                                get_registered_solvers();
@@ -1421,9 +1764,20 @@ CDASolver * LagrangianDualSolver::component_solver( Index b ) const
  if( i >= slvs.size() )
   return( nullptr );
 
- return( dynamic_cast< CDASolver * >( *std::next( slvs.begin() , i ) ) );
+ return( *std::next( slvs.begin() , i ) );
 
  }  // end( LagrangianDualSolver::component_solver )
+
+/*--------------------------------------------------------------------------*/
+
+bool LagrangianDualSolver::easy_component( Index b ) const
+{
+ // the master problem of the inner Solver registers the inner Block of an
+ // easy component as a sub-Block of its own, making itself its father
+ const auto ib = v_LBF[ b ]->get_inner_block();
+ return( ib && ( ib->get_f_Block() != v_LBF[ b ] ) );
+
+ }  // end( LagrangianDualSolver::easy_component )
 
 /*--------------------------------------------------------------------------*/
 
@@ -1431,17 +1785,36 @@ void LagrangianDualSolver::get_dual_solution( Configuration * solc )
 {
  if( ! LagrDual )
   throw( std::logic_error(
-    "LagrangianDualSolver::get_var_solution: Lagrangian Dual not formed" ) );
+    "LagrangianDualSolver::get_dual_solution: Lagrangian Dual not formed" ) );
 
  ComponentHold hold( *this );
  ComponentUnlock unlocked( *this );
+ try {
+  get_dual_solution_held( solc );
+  }
+ catch( ... ) {
+  unlocked.relock();  // a component it cannot lock nests the exception
+  throw;
+  }
 
+ }  // end( LagrangianDualSolver::get_dual_solution )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::get_dual_solution_held( Configuration * solc )
+{
  // pick up the proper Configuration for get_var_solution(), if any
  Configuration * cfg = nullptr;
  if( ( WVarSCfg >= 0 ) && ( WVarSCfg < int( v_Cfg.size() ) ) )
   cfg = v_Cfg[ WVarSCfg ];
 
  InnerSolver->get_var_solution( cfg );  // call get_var_solution()
+
+ // the duals of a component that the inner Solver handles as an "easy" one
+ // are written by the inner Solver, and only by get_var_solution() with a
+ // Configuration asking for them: without any, they would stay with
+ // whatever value they had
+ const bool easy_duals = cfg;
 
  // define a Lambda which does the configuration - - - - - - - - - - - - - -
  // Notice that this lambda cannot be static in its current form, since it
@@ -1450,18 +1823,20 @@ void LagrangianDualSolver::get_dual_solution( Configuration * solc )
  // object (namely, the one associated with the initialization of "lcfg"),
  // making this code wrong if other instances of LagrangianDualSolver call
  // this function.
- // a component is solved again only if the last compute() has not stopped
- // on a time or iteration limit, since then the budget is spent, and within
- // the time it has left [see the lambda below]
- const bool may_resolve = ( f_status != kStopTime ) &&
-                          ( f_status != kStopIter );
- const double max_time = InnerSolver->get_dbl_par( dblMaxTime );
- const double left = max_time < Inf< double >() ?
-  std::max( max_time - InnerSolver->get_elapsed_time() , 0.0 ) :
-  Inf< double >();
+ // a component is solved again within the time it has left [see the lambda
+ // below], also after a stop on a time or iteration limit, since the duals
+ // have to be at the multipliers of the bound whatever compute() has
+ // returned [see has_dual_solution()]; after kStopTime no time is left,
+ // and the solve has no limit
+ const double left = inner_time_left();
 
- auto lcfg = [ this , may_resolve , left ]( Index b ,
-                                            Configuration * cfg ) {
+ auto lcfg = [ this , left , easy_duals ]( Index b , Configuration * cfg ) {
+  if( ( ! easy_duals ) && easy_component( b ) )
+   throw( std::logic_error( "LagrangianDualSolver::get_dual_solution: "
+     "component " + std::to_string( b ) + " is easy in the inner Solver, "
+     "whose duals it writes only if int_InnerS_WVarSCfg is the index in "
+     "vstr_LDSl_Cfg of a Configuration that asks for them" ) );
+
   auto LSBb = v_LBF[ b ]->get_nested_Block( 0 );
 
   // a copy is made with its Variable only [see map_copy_variables()]: its
@@ -1470,11 +1845,19 @@ void LagrangianDualSolver::get_dual_solution( Configuration * solc )
   if( iBCopy )
    LSBb->generate_abstract_constraints();
 
-  // a component that has never been compute()-d, say because the inner
-  // Solver handles it as an "easy" one, has no Solver yet: its dual values
+  // the duals the master problem has written for an easy component are not at
+  // the multipliers of the bound, unless they are found again there
+  if( easy_component( b ) && in_LagrSol( b ) ) {
+   write_Lagrangian_solution( b , cfg , true );
+   return;
+   }
+
+  // a component that the inner Solver handles as an "easy" one, or that has
+  // never been compute()-d and therefore has no Solver yet: its dual values
   // are those the inner Solver has written, which are only mapped back if
   // the sub-Block is a copy
-  if( v_LBF[ b ]->lazy_inner_BlockSolverConfig_pending() ) {
+  if( easy_component( b ) ||
+      v_LBF[ b ]->lazy_inner_BlockSolverConfig_pending() ) {
    if( iBCopy )
     v_component[ b ]->map_back_solution( LSBb , nullptr , cfg );
    return;
@@ -1482,43 +1865,33 @@ void LagrangianDualSolver::get_dual_solution( Configuration * solc )
 
   // ask it to the Solver that was used to compute() the inner Block; if it
   // has no dual solution now, typically because the Objective of the
-  // component has been put back after compute(), the component is solved
+  // component has been put back after compute(), or the one it has is of
+  // another point (the inner Solver need not have evaluated the component
+  // last at the multipliers it returns, see
+  // LagBFunction::computed_at_current_point()), the component is solved
   // again at the multipliers of the solution, which is where its duals
-  // belong; a component whose Solver has had no dual solution even after
+  // belong: those of another point, together with the value at these
+  // multipliers, give no valid linearization of the value of the Lagrangian
+  // dual as a function of the data of the component; a component whose
+  // Solver has had no dual solution even after
   // being solved again (say, it solves the sub-Block as an integer MILP)
   // is not solved again any more, leaving the Constraint of the component
   // with the dual value they had
-  auto SBSb = component_solver( b );
+  auto SBSb = dynamic_cast< CDASolver * >( component_solver( b ) );
   if( ! SBSb )
    return;
 
   bool again = false;
-  if( ( ! SBSb->has_dual_solution() ) && may_resolve &&
+  if( ( ( ! SBSb->has_dual_solution() ) ||
+        ( ! v_LBF[ b ]->computed_at_current_point() ) ) &&
       ( ! v_no_dual[ b ] ) ) {
-   // the time limit is only for this solve, and the one the Solver had is
-   // given back after it: the BundleSolver sets it again at each evaluation
-   // only when it has a time limit of its own
-   const double was = SBSb->get_dbl_par( dblMaxTime );
-   if( left < Inf< double >() )
-    v_LBF[ b ]->set_par( Function::dblMaxTime , left );
-   v_LBF[ b ]->compute( true );
-   if( left < Inf< double >() )
-    v_LBF[ b ]->set_par( Function::dblMaxTime , was );
+   solve_component( b , left );
    again = true;
    v_no_dual[ b ] = ! SBSb->has_dual_solution();
    }
 
   if( SBSb->has_dual_solution() ) {
-   SBSb->get_dual_solution( cfg );
-   // the Solver of the component solves the sub-Block divided by the weight
-   // of the LagBFunction and of the sub-Block itself, and so are its duals
-   if( const double w = v_LBF[ b ]->get_objective_weight() *
-                        LSBb->get_objective_weight() ; w != 1 ) {
-    RowConstraintSolution sol;
-    sol.read( LSBb );
-    std::unique_ptr< RowConstraintSolution > scaled( sol.scale( w ) );
-    scaled->write( LSBb );
-    }
+   write_component_duals( b , SBSb , cfg );
    if( iBCopy )  // the sub-Block is a copy
     v_component[ b ]->map_back_solution( LSBb , nullptr , cfg );
    }
@@ -1633,33 +2006,9 @@ void LagrangianDualSolver::get_dual_solution( Configuration * solc )
 
  get_duals:
 
- auto Ls = LagrDual->get_static_variable_v< ColVariable >( "Lambda_s" );
- auto Lsit = Ls->begin();
- auto Ld = LagrDual->get_dynamic_variable< ColVariable >( "Lambda_d" );
- auto Ldit = Ld->begin();
+ write_relaxed_duals();
 
- // the Lagrangian variables come in the order in which the constraints were
- // scanned, which is the storage order of the groups, so the same walk
- // gives back the duals
- auto write_duals = [ & ]( const Vec_Group & groups , auto & it ) {
-  for( const auto & group : groups ) {
-   if( ! group )
-    continue;
-   group->for_each_as< FRowConstraint >( [ & ]( FRowConstraint & con ) {
-     auto val = ( it++ )->get_value();
-     if( NNMult && to_be_reversed( con ) )
-      val = - val;
-     con.set_dual( val );
-     } );
-   }
-  };
-
- for( auto rb : v_relaxed )
-  write_duals( rb->get_static_constraint_groups() , Lsit );
-
- for( auto rb : v_relaxed )
-  write_duals( rb->get_dynamic_constraint_groups() , Ldit );
- }  // end( LagrangianDualSolver::get_dual_solution )
+ }  // end( LagrangianDualSolver::get_dual_solution_held )
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------- PROTECTED METHODS -----------------------------*/
@@ -1729,13 +2078,127 @@ BlockSolverConfig * LagrangianDualSolver::default_BSCfg_for( Block * inner )
 
 /*--------------------------------------------------------------------------*/
 
+ComputeConfig * LagrangianDualSolver::LagBF_CCfg_for( Block * inner ) const
+{
+ // the "meta" one is dispatched as in default_BSCfg_for()
+ using MetaConfig = SimpleConfiguration<
+                             std::map< std::string , Configuration * > >;
+ if( auto m = dynamic_cast< MetaConfig * >( f_LagBF_CCfg ) ) {
+  auto it = m->f_value.find( inner->classname() );
+  if( it == m->f_value.end() )
+   it = m->f_value.find( "*" );
+  if( it != m->f_value.end() )
+   return( dynamic_cast< ComputeConfig * >( it->second ) );
+  return( nullptr );
+  }
+ return( dynamic_cast< ComputeConfig * >( f_LagBF_CCfg ) );
+
+ }  // end( LagrangianDualSolver::LagBF_CCfg_for )
+
+/*--------------------------------------------------------------------------*/
+
+Configuration * LagrangianDualSolver::read_LagBF_CCfg(
+					       const std::string & file )
+{
+ const std::string pre = "LagrangianDualSolver::set_par: str_LagBF_CCfg " +
+                         file + " ";
+
+ Configuration * c = nullptr;
+ try {
+  c = Configuration::deserialize( file );
+  }
+ catch( ... ) {
+  c = nullptr;
+  }
+ if( ! c )
+  throw( std::invalid_argument( pre + "cannot read" ) );
+
+ // the ComputeConfig, one or those of a "meta" one
+ std::vector< ComputeConfig * > ccs;
+ if( auto cc = dynamic_cast< ComputeConfig * >( c ) )
+  ccs.push_back( cc );
+ else
+  if( auto m = dynamic_cast< SimpleConfiguration<
+                     std::map< std::string , Configuration * > > * >( c ) ) {
+   for( const auto & e : m->f_value )
+    ccs.push_back( dynamic_cast< ComputeConfig * >( e.second ) );
+   }
+ if( ccs.empty() ||
+     ( std::find( ccs.begin() , ccs.end() , nullptr ) != ccs.end() ) ) {
+  delete c;
+  throw( std::invalid_argument( pre + "is not a ComputeConfig" ) );
+  }
+
+ // the parameters that the LagBFunction keeps for itself
+ static const std::set< std::string > allowed = {
+  "intNoSol" , "intChkState" , "intPoolExtMem" , "intPoolQuadMem" ,
+  "intPoolSides" , "dblCostTol" , "strChkCfg" };
+
+ std::string why;
+ for( auto cc : ccs ) {
+  if( ! cc->diff() ) {
+   why = "is not differential";
+   break;
+   }
+  if( cc->f_extra_Configuration ) {
+   why = "has an extra Configuration";
+   break;
+   }
+  std::vector< std::string > names;
+  for( const auto & pr : cc->int_pars )  names.push_back( pr.first );
+  for( const auto & pr : cc->dbl_pars )  names.push_back( pr.first );
+  for( const auto & pr : cc->str_pars )  names.push_back( pr.first );
+  for( const auto & pr : cc->vint_pars ) names.push_back( pr.first );
+  for( const auto & pr : cc->vdbl_pars ) names.push_back( pr.first );
+  for( const auto & pr : cc->vstr_pars ) names.push_back( pr.first );
+  for( const auto & n : names )
+   if( ! allowed.count( n ) ) {
+    why = n + " is not a parameter that str_LagBF_CCfg may set";
+    break;
+    }
+  if( ! why.empty() )
+   break;
+
+  // the file of strChkCfg is read by LagBFunction::set_chk_cfg(), which
+  // throws if it cannot: this is checked here, so that set_Block() cannot
+  for( const auto & pr : cc->str_pars )
+   if( ( pr.first == "strChkCfg" ) && ( ! pr.second.empty() ) ) {
+    Configuration * chk = nullptr;
+    try {
+     chk = Configuration::deserialize( pr.second );
+     }
+    catch( ... ) {
+     chk = nullptr;
+     }
+    if( ! chk ) {
+     why = "strChkCfg " + pr.second + " cannot be read";
+     break;
+     }
+    delete chk;
+    }
+  if( ! why.empty() )
+   break;
+  }
+
+ if( ! why.empty() ) {
+  delete c;
+  throw( std::invalid_argument( pre + why ) );
+  }
+
+ return( c );
+
+ }  // end( LagrangianDualSolver::read_LagBF_CCfg )
+
+/*--------------------------------------------------------------------------*/
+
 void LagrangianDualSolver::clear_inner_BlockSolverConfig( void )
 {
  // each LagBFunction un-does the BlockSolverConfig it has been given, if it
  // has applied it, and deletes it
  if( LagrDual )
   for( auto lbf : v_LBF )
-   lbf->set_lazy_inner_BlockSolverConfig( nullptr );
+   if( lbf )
+    lbf->set_lazy_inner_BlockSolverConfig( nullptr );
 
  }  // end( LagrangianDualSolver::clear_inner_BlockSolverConfig )
 
@@ -1770,7 +2233,7 @@ void LagrangianDualSolver::clear_inner_BlockConfig( void )
      BCi = c;
    }
 
-  if( BCi ) {  // if an individual BlockSolverConfig is specified
+  if( BCi && ( i < v_LBF.size() ) && v_LBF[ i ] ) {  // if one is specified
    BCi = BCi->clone();                           // clone it
    BCi->clear();                                 // clear it
    BCi->apply( v_LBF[ i ]->get_inner_block() );  // apply it
@@ -1883,6 +2346,42 @@ bool LagrangianDualSolver::to_be_reversed( const FRowConstraint & con )
 
  return( false );
  }
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::write_relaxed_duals( void )
+{
+ if( ! LagrDual )
+  return;
+
+ auto Ls = LagrDual->get_static_variable_v< ColVariable >( "Lambda_s" );
+ auto Lsit = Ls->begin();
+ auto Ld = LagrDual->get_dynamic_variable< ColVariable >( "Lambda_d" );
+ auto Ldit = Ld->begin();
+
+ // the Lagrangian variables come in the order in which the constraints were
+ // scanned, which is the storage order of the groups, so the same walk
+ // gives back the duals
+ auto write_duals = [ & ]( const Vec_Group & groups , auto & it ) {
+  for( const auto & group : groups ) {
+   if( ! group )
+    continue;
+   group->for_each_as< FRowConstraint >( [ & ]( FRowConstraint & con ) {
+     auto val = ( it++ )->get_value();
+     if( NNMult && to_be_reversed( con ) )
+      val = - val;
+     con.set_dual( val );
+     } );
+   }
+  };
+
+ for( auto rb : v_relaxed )
+  write_duals( rb->get_static_constraint_groups() , Lsit );
+
+ for( auto rb : v_relaxed )
+  write_duals( rb->get_dynamic_constraint_groups() , Ldit );
+
+ }  // end( LagrangianDualSolver::write_relaxed_duals )
 
 /*--------------------------------------------------------------------------*/
 
@@ -2072,11 +2571,11 @@ void LagrangianDualSolver::split_constraint( const FRowConstraint & con ,
 
  split.resize( f_nsb );
 
- // the coefficients enter with the weights of the Variable, which are those
+ // the coefficients enter with the constraints weights, which are those
  // of the original components, while the Variable are those that the
  // LagBFunction see, i.e., those of the copies if the sub-Block are copied
  const auto weighted = [ this , & con ]( LinearFunction::coeff_pair el ) {
-  el.second *= variable_weight( el.first , con.get_Block() );
+  el.second *= constraints_weight( el.first , con.get_Block() );
   el.first = term_variable( el.first );
   return( el );
   };
@@ -2131,8 +2630,8 @@ void LagrangianDualSolver::split_constraint( const FRowConstraint & con ,
 
 /*--------------------------------------------------------------------------*/
 
-double LagrangianDualSolver::variable_weight( const Variable * var ,
-                                              const Block * cblock ) const
+double LagrangianDualSolver::constraints_weight( const Variable * var ,
+                                                 const Block * cblock ) const
 {
  // the Block whose Constraint are relaxed are not moved, hence their
  // ancestors are those of before
@@ -2144,7 +2643,7 @@ double LagrangianDualSolver::variable_weight( const Variable * var ,
  for( const Block * b = var->get_Block() ; b ; ) {
   if( std::find( up.begin() , up.end() , b ) != up.end() )
    return( s );
-  s *= b->get_variable_weight();
+  s *= b->get_constraints_weight();
   const auto it = f_comp_index.find( b );
   b = ( it != f_comp_index.end() ) ? v_father[ it->second ]
                                    : b->get_f_Block();
@@ -2152,7 +2651,7 @@ double LagrangianDualSolver::variable_weight( const Variable * var ,
 
  return( s );
 
- }  // end( LagrangianDualSolver::variable_weight )
+ }  // end( LagrangianDualSolver::constraints_weight )
 
 /*--------------------------------------------------------------------------*/
 
@@ -2243,14 +2742,38 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
  if( ! LagrDual )  // nothing to be cleaned up
   return;          // all done
 
+ // the components are taken apart once no other LagrangianDualSolver holds
+ // them, and none can until they are with their fathers [see ComponentClaim]
+ ComponentClaim claim( *this );
+
  // the dismantling below starts from the components held, as they were
  // when the Lagrangian Dual was formed; once it is done they are with their
  // fathers for good, hence nothing is held any longer
  if( ! v_held.empty() ) {
   hold_components();
+  // the claim that hold_components() adds is given back however this is
+  // left, that of the ComponentClaim above staying: an exception from
+  // below would otherwise leave this Solver claiming the components, and
+  // its next claims would register nothing [see claim_components()]
+  struct HoldClaim {
+   LagrangianDualSolver & lds;
+   ~HoldClaim() { lds.unclaim_components(); }
+   } hold_claim{ *this };
+  // suspended inner Solver are registered again, so that the
+  // BlockSolverConfig that registered them deletes them [see
+  // clear_inner_BlockSolverConfig()], with the components held as when
+  // they were registered the first time, and not owned, since each Solver
+  // locks its component when it loads it [see take_components_over()]
+  if( f_suspended )
+   resume_inner_Solvers();
+  // as in set_Block(), with the components owned
+  ComponentsLock locked( f_Block , v_component , f_id );
   v_held.clear();
   v_missed.clear();
   v_reweight.clear();
+  v_inner_slvr.clear();
+  v_lbf_slvr.clear();
+  v_suspended.clear();
   f_comp_index.clear();
   f_held = 0;
   }
@@ -2259,9 +2782,13 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
  unregister_inner_Solver();
 
  if( iBCopy ) {
-  // unregister and delete the UpdateSolver
-  for( Index i = 0 ; i < f_nsb ; ++i )
-   v_LBF[ i ]->get_inner_block()->unregister_Solver( v_US[ i ] , true );
+  // unregister and delete the UpdateSolver, which forward the Modification
+  // of the original sub-Block to its copy and are therefore registered to
+  // the former: left there, they would forward the next one to a deleted
+  // copy
+  for( Index i = 0 ; i < v_US.size() ; ++i )
+   if( v_US[ i ] )
+    v_component[ i ]->unregister_Solver( v_US[ i ] , true );
 
   v_US.clear();
   }
@@ -2271,37 +2798,70 @@ void LagrangianDualSolver::cleanup_LagrDual( bool keepcfg )
  clear_LD_BlockConfig( keepcfg );
  clear_inner_BlockConfig();
 
- // if necessary put back the sub_Block
+ // if necessary put back the sub_Block, with the components owned [see
+ // hold_components()]; this must not fail, since it is also what the
+ // destructor does, and it does not: a component owned by another entity in
+ // this very thread is put back without owning it, as that entity cannot be
+ // changing it now. A set_Block() that has thrown may have left a part of
+ // the LagBFunction unmade [see set_Block()], whose components never left
+ // their fathers
  if( ! iBCopy ) {
-  bool owned = f_Block->is_owned_by( f_id );
-  if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) )
-   throw( std::runtime_error(
-                       "LagrangianDualSolver: unable to lock the Block" ) );
+  ComponentsLock locked( f_Block , v_component , f_id );
 
   // remove the sub-Block from the LagBFunction, but do not delete them;
   // rather, re-attach each of them to its original father
-  for( Index i = 0 ; i < f_nsb ; ++i ) {
+  for( Index i = 0 ; i < v_LBF.size() ; ++i ) {
+   if( ! v_LBF[ i ] )
+    continue;
    v_LBF[ i ]->set_inner_block( nullptr , false );
    // reset the f_Block of the LagBFunction
    v_LBF[ i ]->set_f_Block( nullptr );
    v_component[ i ]->set_f_Block( v_father[ i ] );
    }
-
-  if( ! owned )
-   f_Block->unlock( f_id );
+  weigh_components( false );  // the components get their own weight back
   }
 
  // LagrDual is a LagrangianDualBlock, i.e., an AbstractBlock, and therefore
- // its destructor deletes everything inside it, comprised the LagBFunction
- // that therefore must not to be deleted here
+ // its destructor deletes its sub-Block and the containers of the
+ // Lagrangian variables, which it has been told how to dispose of, but not
+ // the Objective given to it and to its sub-Block by set_objective(), which
+ // belong to whoever made them [see Block::set_objective()]: the
+ // FRealObjective made in set_Block(), each deleting its Function and
+ // hence the LagBFunction of a sub-Block, are deleted here, after the
+ // destructor of the AbstractBlock has clear()-ed them
+ std::vector< Objective * > objs;
+ objs.reserve( LagrDual->get_nested_Blocks().size() + 1 );
+ for( auto sbi : LagrDual->get_nested_Blocks() )
+  if( sbi && sbi->get_objective() )
+   objs.push_back( sbi->get_objective() );
+
+ // a LagBFunction that a set_Block() which has thrown left in no Objective
+ // is deleted alone, with its inner Block if this is a copy
+ std::vector< LagBFunction * > alone;
+ for( auto lbf : v_LBF )
+  if( lbf && std::none_of( objs.begin() , objs.end() ,
+			   [ lbf ]( Objective * obj ) {
+			    return( static_cast< FRealObjective * >( obj
+					     )->get_function() == lbf ); } ) )
+   alone.push_back( lbf );
+
+ if( LagrDual->get_objective() )
+  objs.push_back( LagrDual->get_objective() );
+
  delete LagrDual;
  LagrDual = nullptr;
+
+ for( auto obj : objs )
+  delete obj;
+ for( auto lbf : alone )
+  delete lbf;
 
  v_LBF.clear();
  v_no_dual.clear();
  v_component.clear();
  f_copy_var.clear();
  v_component_w.clear();
+ v_own_w.clear();
  v_father.clear();
  v_row_kind.clear();
 
@@ -2314,34 +2874,38 @@ void LagrangianDualSolver::add_Modification( sp_Mod & mod )
  if( f_no_Mod )
   return;
 
- // a change of the weight of the Variable of a component changes the
+ // a change of the constraints weight of a component changes the
  // coefficients of its Lagrangian terms, which are those of the relaxed
  // rows times that weight [see split_constraint()]: they are written again
  // when the Modification are processed [see reweight_components()]
  if( const auto wmod = std::dynamic_pointer_cast< const BlockWeightMod >(
                                                                      mod ) )
-  if( ( wmod->which() & BlockWeightMod::eVariable ) &&
+  if( ( wmod->which() & BlockWeightMod::eConstraints ) &&
       ( mod->get_Block() != f_Block ) ) {
    const auto i = component_of( mod->get_Block() );
    if( i < v_reweight.size() ) {
-    while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-     ;  // try to acquire lock, spin on failure
+    FlagLock lck( f_mod_lock );
     v_reweight[ i ] = true;
-    f_mod_lock.clear( std::memory_order_release );  // release lock
     }
    }
 
  // a Modification of a component that is with its father has not been seen
  // by the LagBFunction, which is what translates it for the Lagrangian Dual:
- // it is kept for when the component is held again
- if( ( ! v_held.empty() ) && ( ! f_held ) &&
-     ( mod->get_Block() != f_Block ) ) {
-  const auto i = component_of( mod->get_Block() );
+ // it is kept for when the component is held again; a GroupModification
+ // whose Modification concern different components, or some of them none,
+ // as the one of a channel that the father opens on itself, is split, each
+ // of its Modification going where it belongs
+ if( ( ! v_held.empty() ) && ( ! f_held ) ) {
+  const auto i = destination_of( mod.get() );
   if( i < f_nsb ) {
-   while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-    ;  // try to acquire lock, spin on failure
+   FlagLock lck( f_mod_lock );  // also if push_back() throws
    v_missed[ i ].push_back( mod );
-   f_mod_lock.clear( std::memory_order_release );  // release lock
+   return;
+   }
+  if( i > f_nsb ) {
+   for( auto sm : std::static_pointer_cast< const GroupModification >(
+						 mod )->sub_Modifications() )
+    add_Modification( sm );
    return;
    }
   }
@@ -2391,26 +2955,85 @@ void set_father( Block * b , Block * father , bool isthere )
 
 /*--------------------------------------------------------------------------*/
 
+LagrangianDualSolver::Index LagrangianDualSolver::destination_of(
+					     const Modification * mod ) const
+{
+ const auto gmod = dynamic_cast< const GroupModification * >( mod );
+ if( ! gmod )
+  return( component_of( mod->get_Block() ) );
+
+ auto d = Inf< Index >();  // no Modification seen yet
+ for( const auto & sm : gmod->sub_Modifications() ) {
+  const auto ds = destination_of( sm.get() );
+  if( ds > f_nsb )
+   return( ds );
+  if( d == Inf< Index >() )
+   d = ds;
+  else
+   if( d != ds )
+    return( f_nsb + 1 );
+  }
+
+ return( d == Inf< Index >() ? f_nsb : d );
+
+ }  // end( LagrangianDualSolver::destination_of )
+
+/*--------------------------------------------------------------------------*/
+
 void LagrangianDualSolver::hold_components( void )
 {
- if( v_held.empty() || ( f_held++ ) )  // nothing to hold, or already held
+ if( v_held.empty() )  // nothing to hold
   return;
+
+ if( f_held ) {        // already held
+  ++f_held;
+  return;
+  }
+
+ // no other LagrangianDualSolver holds them meanwhile [see ComponentClaim]:
+ // once they are held, the claim is let go by release_components()
+ claim_components();
+ struct Unclaim {
+  LagrangianDualSolver * lds;
+  ~Unclaim() { if( lds ) lds->unclaim_components(); }
+  } unclaim{ this };
+
+ // the father of a component is read by whoever issues a Modification in it
+ // [see Block::add_Modification()], and f_held by add_Modification(); that
+ // entity has to own the component, or one of its ancestors, to change it:
+ // the components are owned while the fathers and f_held change together,
+ // whether or not the caller owns them
+ ComponentsLock locked( f_Block , v_component , f_id );
+
+ // a Solver of a component may hold it under a Block of its own, which is
+ // then v_held[ i ], and dispose of that Block when it is unregistered: if
+ // it is, the component is held by its LagBFunction, under which the
+ // Solver find it when they are registered again [see
+ // forget_gone_Solvers()]
+ for( Index i = 0 ; i < f_nsb ; ++i )
+  if( v_suspended[ i ] )
+   v_held[ i ] = v_LBF[ i ];
+  else
+   forget_gone_Solvers( i );
 
  for( Index i = 0 ; i < f_nsb ; ++i )
   set_father( v_component[ i ] , v_held[ i ] ,
 	      v_held[ i ] && v_held[ i ]->anyone_there() );
+ weigh_components( true );
+ f_held = 1;
+ unclaim.lds = nullptr;
 
  // the Modification kept aside while the components were given back
  std::vector< Lst_sp_Mod > missed( f_nsb );
- while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-  ;  // try to acquire lock, spin on failure
  bool any = false;
- for( Index i = 0 ; i < f_nsb ; ++i )
-  if( ! v_missed[ i ].empty() ) {
-   missed[ i ].swap( v_missed[ i ] );
-   any = true;
-   }
- f_mod_lock.clear( std::memory_order_release );  // release lock
+ {
+  FlagLock lck( f_mod_lock );
+  for( Index i = 0 ; i < f_nsb ; ++i )
+   if( ! v_missed[ i ].empty() ) {
+    missed[ i ].swap( v_missed[ i ] );
+    any = true;
+    }
+  }
 
  if( ! any )
   return;
@@ -2434,18 +3057,454 @@ void LagrangianDualSolver::hold_components( void )
 
 void LagrangianDualSolver::release_components( void )
 {
- if( v_held.empty() || ( --f_held ) )  // nothing held, or still held
+ if( v_held.empty() )  // nothing held
   return;
+
+ if( f_held > 1 ) {    // still held
+  --f_held;
+  return;
+  }
+
+ // the components are owned while the fathers and f_held change together
+ // [see hold_components()]
+ ComponentsLock locked( f_Block , v_component , f_id );
 
  // the LagrangianDualSolver listens to f_Block, and therefore to all the
  // components given back to their father, even when it is not yet in the
  // list of the Solver of f_Block (as it happens in set_Block()), so that the
  // Modification of a component reach it [see add_Modification()]
+ weigh_components( false );
  for( Index i = 0 ; i < f_nsb ; ++i ) {
   v_held[ i ] = v_component[ i ]->get_f_Block();
   set_father( v_component[ i ] , v_father[ i ] , true );
   }
+ f_held = 0;
+ unclaim_components();
  }  // end( LagrangianDualSolver::release_components )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::claim_components( void )
+{
+ if( iBCopy )  // the copies are this Solver's own
+  return;
+
+ auto & c = claims();
+ std::unique_lock< std::mutex > lck( c.mutex );
+
+ // the claim of another LagrangianDualSolver on one of the components
+ const auto other = [ & ]( void ) -> const Claims::Claim * {
+  for( auto b : v_component ) {
+   const auto it = c.held.find( b );
+   if( ( it != c.held.end() ) && ( it->second.holder != this ) )
+    return( & it->second );
+   }
+  return( nullptr );
+  };
+
+ if( f_claimed == 0 )
+  while( const auto o = other() ) {
+   // waiting requires the other one to go on meanwhile: it must be in
+   // another thread, and this thread must own no part of f_Block, which its
+   // LagBFunction lock; Block::lock() refuses at once if another entity of
+   // this thread owns f_Block or one of its sub-Block, and else it waits
+   // for the owners in other threads, which therefore can go on
+   bool wait = ( o->thread != std::this_thread::get_id() ) &&
+               ( ! f_Block->is_owned_by( f_id ) );
+   if( wait ) {
+    lck.unlock();
+    wait = f_Block->lock( f_id );
+    if( wait )
+     f_Block->unlock( f_id );
+    lck.lock();
+    }
+   if( ! wait )
+    throw( std::runtime_error( "LagrangianDualSolver: the components are "
+			       "held by another LagrangianDualSolver" ) );
+   c.cv.wait( lck , [ & ]( void ) { return( ! other() ); } );
+   }
+
+ if( f_claimed == 0 )
+  try {
+   for( auto b : v_component )
+    c.held[ b ] = { this , std::this_thread::get_id() };
+   }
+  catch( ... ) {  // a std::bad_alloc claims nothing
+   std::erase_if( c.held , [ this ]( const auto & h ) {
+    return( h.second.holder == this ); } );
+   throw;
+   }
+ ++f_claimed;
+
+ }  // end( LagrangianDualSolver::claim_components )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::unclaim_components( void ) noexcept
+{
+ auto & c = claims();
+ {
+  std::lock_guard< std::mutex > lck( c.mutex );
+  if( ( f_claimed == 0 ) || ( --f_claimed > 0 ) )
+   return;
+  std::erase_if( c.held , [ this ]( const auto & h ) {
+   return( h.second.holder == this ); } );
+  }
+ c.cv.notify_all();
+
+ }  // end( LagrangianDualSolver::unclaim_components )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::drop_claims( void ) noexcept
+{
+ auto & c = claims();
+ {
+  std::lock_guard< std::mutex > lck( c.mutex );
+  if( f_claimed == 0 )
+   return;
+  f_claimed = 0;
+  std::erase_if( c.held , [ this ]( const auto & h ) {
+   return( h.second.holder == this ); } );
+  }
+ c.cv.notify_all();
+
+ }  // end( LagrangianDualSolver::drop_claims )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::write_Lagrangian_solution( Index b ,
+						      Configuration * cfg ,
+						      bool dual )
+{
+ // the component may have to be solved, as compute() does
+ take_components_over();
+
+ const auto lbf = v_LBF[ b ];
+ const auto ib = lbf->get_inner_block();
+ const auto father = ib->get_f_Block();
+
+ const bool easy = easy_component( b );
+ if( easy && ib->get_given_size_variable() )
+  throw( std::logic_error(
+    "LagrangianDualSolver::write_Lagrangian_solution: component " +
+    std::to_string( b ) +
+    " is easy in the inner Solver and its rows have the size Variable of "
+    "the master problem, hence it cannot be solved alone (set bit 3 of "
+    "intDoEasy)" ) );
+
+ std::optional< BlockLock > owned;  // an easy component stays locked
+ Solver::LentId lent;               // given back before the lock
+
+ // however this ends the component gets back its costs and its father, and
+ // the Solver that solving it may have registered is recorded; the father,
+ // the identity and the lock are given back also if what comes first throws
+ const std::vector< Solver * > before( ib->get_registered_solvers().begin() ,
+				       ib->get_registered_solvers().end() );
+ const auto give_back = [ & ]() {
+  if( easy ) {
+   set_father( ib , father , father->anyone_there() );
+   lent.give_back();
+   owned.reset();
+   }
+  };
+ const auto restore = [ & ]() {
+  try {
+   if( ! iBCopy )
+    record_inner_Solvers( b , before );
+   if( easy || ( ! iBCopy ) )
+    lbf->cleanup_inner_objective();
+   }
+  catch( ... ) {
+   give_back();
+   throw;
+   }
+  give_back();
+  };
+
+ try {
+  // an easy component is a son of the master problem, whose Solver must not
+  // see the Lagrangian costs: while it is solved its father is its
+  // LagBFunction, which ignores them. It stays locked, unlike in compute()
+  // [see ComponentUnlock], since the master problem would miss what another
+  // thread changes meanwhile; the LagBFunction and its Solver, which has to
+  // be registered before, are lent the identity for this
+  if( easy ) {
+   lbf->apply_lazy_inner_BlockSolverConfig();
+   owned.emplace( ib , f_id );
+   if( ! *owned )
+    throw( std::runtime_error(
+      "LagrangianDualSolver::write_Lagrangian_solution: unable to lock "
+      "component " +
+      std::to_string( b ) ) );
+   lent.add( lbf , f_id );
+   // the Variable this adds to the Objective are never removed, hence the
+   // Solver of the master problem has to know
+   lbf->apply_obj_Modification();
+   set_father( ib , lbf , true );
+   }
+
+  // the Solver of an easy component is used here only: the data may have
+  // changed since then with the same multipliers
+  auto slv = component_solver( b );
+  if( easy || lbf->lazy_inner_BlockSolverConfig_pending() || ( ! slv ) ||
+      ( ! lbf->computed_at_current_point() ) ||
+      ( slv->get_int_par( intMaxSol ) > 1 ) ||
+      ( ! slv->has_var_solution() ) ) {
+   solve_component( b , inner_time_left() );
+   slv = component_solver( b );
+   }
+
+  // this is also needed for its side effect: the LagBFunction forgets that
+  // the inner Block holds a linearization of the global pool, or it could
+  // later compute the constant of that one out of the solution written here
+  if( ! lbf->has_linearization() )
+   throw( std::logic_error(
+     "LagrangianDualSolver::write_Lagrangian_solution: the Solver of "
+     "component " +
+     std::to_string( b ) + " has no feasible solution" ) );
+
+  const auto cslv = dynamic_cast< CDASolver * >( slv );
+  if( ! dual )
+   slv->get_var_solution();
+  else if( cslv && cslv->has_dual_solution() )
+   write_component_duals( b , cslv , cfg );
+  else if( f_log )
+   *f_log << "LagrangianDualSolver::get_dual_solution: the Solver of "
+	  << "component " << b << " gives no dual solution, the duals of "
+	  << "the last master problem are left" << std::endl;
+  }
+ catch( ... ) {
+  try {
+   restore();
+   }
+  catch( ... ) {
+   // the first exception is the one that tells what failed
+   }
+  throw;
+  }
+ restore();
+
+ if( iBCopy )
+  v_component[ b ]->map_back_solution( ib , nullptr , cfg );
+
+ }  // end( LagrangianDualSolver::write_Lagrangian_solution )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::write_component_duals( Index b , CDASolver * slv ,
+						  Configuration * cfg )
+{
+ slv->get_dual_solution( cfg );
+
+ // the Solver of the component solves the sub-Block divided by the weight of
+ // the LagBFunction and of the sub-Block itself, and so are its duals
+ const auto ib = v_LBF[ b ]->get_inner_block();
+ const double w =
+   v_LBF[ b ]->get_objective_weight() * ib->get_objective_weight();
+ if( w != 1 ) {
+  RowConstraintSolution sol;
+  sol.read( ib );
+  std::unique_ptr< RowConstraintSolution > scaled( sol.scale( w ) );
+  scaled->write( ib );
+  }
+ }  // end( LagrangianDualSolver::write_component_duals )
+
+/*--------------------------------------------------------------------------*/
+
+bool LagrangianDualSolver::in_LagrSol( Index b ) const
+{
+ return( std::find( LagrSol.begin() , LagrSol.end() ,
+		     v_component[ b ]->classname() ) != LagrSol.end() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+double LagrangianDualSolver::inner_time_left( void ) const
+{
+ const double max_time = InnerSolver->get_dbl_par( dblMaxTime );
+ return( ( max_time < Inf< double >() ) && ( f_status != kStopTime )
+	    ? std::max( max_time - InnerSolver->get_elapsed_time() , 0.0 )
+	    : Inf< double >() );
+
+ }  // end( LagrangianDualSolver::inner_time_left )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::solve_component( Index b , double left )
+{
+ // the time limit the Solver had is given back after the solve: the
+ // BundleSolver sets it again at each evaluation only when it has a time
+ // limit of its own
+ const auto slv = component_solver( b );
+ const bool limit = slv && ( left < Inf< double >() );
+ const double was = limit ? slv->get_dbl_par( dblMaxTime ) : 0;
+ if( limit )
+  v_LBF[ b ]->set_par( Function::dblMaxTime , left );
+ v_LBF[ b ]->compute( true );
+ if( limit )
+  v_LBF[ b ]->set_par( Function::dblMaxTime , was );
+
+ }  // end( LagrangianDualSolver::solve_component )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::weigh_components( bool held )
+{
+ for( Index i = 0 ; i < f_nsb ; ++i ) {
+  // a component never taken by a LagBFunction keeps its weight [see
+  // cleanup_LagrDual()]
+  if( ( v_component_w[ i ] == 1 ) || ( i >= v_LBF.size() ) ||
+      ( ! v_LBF[ i ] ) )
+   continue;
+  auto b = v_component[ i ];
+  if( held ) {  // the own weight, which may have changed meanwhile, times w
+   v_own_w[ i ] = b->get_objective_weight();
+   b->set_objective_weight( v_own_w[ i ] * v_component_w[ i ] , eNoMod );
+   }
+  else
+   b->set_objective_weight( v_own_w[ i ] , eNoMod );
+  }
+ }  // end( LagrangianDualSolver::weigh_components )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::take_components_over( void )
+{
+ if( iBCopy || v_LBF.empty() )
+  return;
+
+ // another Solver sharing a component with this one, if it is idle, stops
+ // listening to it [see v_inner_slvr]
+ bool moved = false;
+ for( auto s : f_Block->get_registered_solvers() )
+  if( auto o = dynamic_cast< LagrangianDualSolver * >( s ) )
+   if( ( o != this ) && ( ! o->iBCopy ) && ( o->f_held == 0 ) &&
+       o->LagrDual && o->suspend_inner_Solvers( *this ) )
+    moved = true;
+
+ if( f_suspended )
+  resume_inner_Solvers();
+ else
+  if( moved )
+   point_LagBFunction_to_inner_Solver();
+
+ }  // end( LagrangianDualSolver::take_components_over )
+
+/*--------------------------------------------------------------------------*/
+
+bool LagrangianDualSolver::suspend_inner_Solvers(
+					   const LagrangianDualSolver & by )
+{
+ bool any = false;
+ for( Index i = 0 ; i < v_inner_slvr.size() ; ++i ) {
+  if( v_suspended[ i ] || ( ! by.f_comp_index.count( v_component[ i ] ) ) )
+   continue;
+  forget_gone_Solvers( i );  // those are not there to be un-registered
+  if( v_inner_slvr[ i ].empty() )
+   continue;
+  // until they are back, the LagBFunction has no inner Solver, rather than
+  // the one that has taken the place of its own
+  v_LBF[ i ]->set_par( LagBFunction::intInnrSlvr , -1 );
+  auto ib = v_LBF[ i ]->get_inner_block();
+  for( auto s : v_inner_slvr[ i ] )
+   ib->unregister_Solver( s , false );
+  v_suspended[ i ] = true;
+  any = true;
+  }
+
+ if( any )
+  f_suspended = true;
+
+ return( any );
+
+ }  // end( LagrangianDualSolver::suspend_inner_Solvers )
+
+/*--------------------------------------------------------------------------*/
+
+bool LagrangianDualSolver::forget_gone_Solvers( Index i )
+{
+ auto & own = v_inner_slvr[ i ];
+ if( own.empty() )
+  return( false );
+
+ const auto & rs = v_component[ i ]->get_registered_solvers();
+ const auto out = [ & rs ]( Solver * s ) {
+  return( std::find( rs.begin() , rs.end() , s ) == rs.end() );
+  };
+ const auto n = own.size();
+ own.erase( std::remove_if( own.begin() , own.end() , out ) , own.end() );
+ if( own.size() == n )
+  return( false );
+
+ if( out( v_lbf_slvr[ i ] ) )
+  v_lbf_slvr[ i ] = nullptr;
+ v_held[ i ] = v_LBF[ i ];
+ return( true );
+
+ }  // end( LagrangianDualSolver::forget_gone_Solvers )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::resume_inner_Solvers( void )
+{
+ for( Index i = 0 ; i < v_inner_slvr.size() ; ++i ) {
+  if( ! v_suspended[ i ] )
+   continue;
+  auto ib = v_LBF[ i ]->get_inner_block();
+  for( auto s : v_inner_slvr[ i ] )
+   try {
+    ib->register_Solver( s );
+    }
+   catch( ... ) {
+    // a Solver that set_Block() with ib before failing to load it would
+    // find it already set next time, and stay half-loaded
+    try {
+     s->set_Block( nullptr );
+     }
+    catch( ... ) {}
+    throw;
+    }
+  v_suspended[ i ] = false;
+  }
+
+ f_suspended = false;
+ point_LagBFunction_to_inner_Solver();
+
+ }  // end( LagrangianDualSolver::resume_inner_Solvers )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::point_LagBFunction_to_inner_Solver( void )
+{
+ for( Index i = 0 ; i < v_lbf_slvr.size() ; ++i ) {
+  if( ! v_lbf_slvr[ i ] )
+   continue;
+  const auto & rs = v_LBF[ i ]->get_inner_block()->get_registered_solvers();
+  const auto it = std::find( rs.begin() , rs.end() , v_lbf_slvr[ i ] );
+  if( it != rs.end() )
+   v_LBF[ i ]->set_par( LagBFunction::intInnrSlvr ,
+			int( std::distance( rs.begin() , it ) ) );
+  }
+ }  // end( LagrangianDualSolver::point_LagBFunction_to_inner_Solver )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::record_inner_Solvers(
+  Index i , const std::vector< Solver * > & before )
+{
+ const auto & rs = v_LBF[ i ]->get_inner_block()->get_registered_solvers();
+ auto & own = v_inner_slvr[ i ];
+ for( auto s : rs )
+  if( ( std::find( before.begin() , before.end() , s ) == before.end() ) &&
+      ( std::find( own.begin() , own.end() , s ) == own.end() ) )
+   own.push_back( s );
+
+ const int k = v_LBF[ i ]->get_int_par( LagBFunction::intInnrSlvr );
+ if( ( k >= 0 ) && ( Index( k ) < rs.size() ) )
+  v_lbf_slvr[ i ] = *std::next( rs.begin() , k );
+
+ }  // end( LagrangianDualSolver::record_inner_Solvers )
 
 /*--------------------------------------------------------------------------*/
 
@@ -2464,10 +3523,23 @@ double LagrangianDualSolver::box_bound( void )
   // a restriction of the component bounds that alone
   if( ( ! ib ) || lbf->has_latent_entities() )
    return( none );
-  ib->register_Solver( f_box );
-  f_box->compute();
-  const double v = f_box->get_opposite_value();
-  ib->unregister_Solver( f_box );
+  // only attached to ib for this compute(), not registered: registering it
+  // would make the Solver of the LagBFunction look like a new one to it
+  // [see Block::get_Solver_version()], and it needs no Modification; it
+  // has the identity of this Solver, which may own ib, since its compute()
+  // lock()s the Block unless its identity owns it already
+  f_box->set_Block( ib );
+  double v;
+  try {
+   Solver::LentId lent( f_box , f_id );
+   f_box->compute();
+   v = f_box->get_opposite_value();
+   }
+  catch( ... ) {
+   f_box->set_Block( nullptr );
+   throw;
+   }
+  f_box->set_Block( nullptr );
   if( std::abs( v ) == Inf< double >() )
    return( none );
   value += v;
@@ -2490,11 +3562,21 @@ void LagrangianDualSolver::guts_of_destructor( void )
  delete f_box;
  f_box = nullptr;
 
+ delete f_BCfg;
+ f_BCfg = nullptr;
+ delete f_BSCfg;
+ f_BSCfg = nullptr;
  delete f_DBSCfg;
+ f_DBSCfg = nullptr;
  delete f_DBSCfg_map;  // mutually exclusive with f_DBSCfg (one is nullptr)
+ f_DBSCfg_map = nullptr;
+ delete f_LagBF_CCfg;
+ f_LagBF_CCfg = nullptr;
  delete f_DBCfg;
+ f_DBCfg = nullptr;
  for( auto Ci : v_Cfg )
   delete Ci;
+ v_Cfg.clear();
 
  }  // end( LagrangianDualSolver:guts_of_destructor )
 
@@ -2520,24 +3602,44 @@ void LagrangianDualSolver::flatten_Modification_list( Lst_sp_Mod & vmt ,
 
 void LagrangianDualSolver::process_outstanding_Modification( void )
 {
+ Lst_sp_Mod mods;
+ {
+  FlagLock lck( f_mod_lock );
+  mods.splice( mods.end() , v_mod );
+  }
+
+ bool changed = false;
+ try {
+  process_Modification_list( mods , changed );
+  }
+ catch( ... ) {
+  if( ! changed ) {
+   FlagLock lck( f_mod_lock );
+   v_mod.splice( v_mod.begin() , mods );
+   }
+  throw;
+  }
+ }  // end( LagrangianDualSolver::process_outstanding_Modification )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::process_Modification_list( const Lst_sp_Mod & mods ,
+						      bool & changed )
+{
+ changed = false;
+
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
- // 0-th loop: "atomically flatten" v_mod into a temporary list to better
- // handle it, then clear it; meanwhile discard all Modification not
- // coming directly from f_Block (i.e., coming from its sub-Block)
+ // 0-th loop: flatten mods into a temporary list to better handle it;
+ // meanwhile discard all Modification not coming directly from f_Block
+ // (i.e., coming from its sub-Block)
 
  Lst_sp_Mod v_mod_tmp;
 
- while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-  ;  // try to acquire lock, spin on failure
-
- for( auto mod : v_mod )
+ for( const auto & mod : mods )
   flatten_Modification_list( v_mod_tmp , mod );
 
- v_mod.clear();
-
- f_mod_lock.clear( std::memory_order_release );  // release lock
-
  if( v_mod_tmp.empty() ) {  // no Modification coming directly from f_Block
+  changed = true;
   reweight_components();
   return;                  // all done
   }
@@ -2593,16 +3695,11 @@ void LagrangianDualSolver::process_outstanding_Modification( void )
  // type at the end counts, whatever sequence of Modification brought the
  // constraint there, and the constraints removed meanwhile do not count.
  // This is done before anything is changed: if something is refused the
- // Lagrangian Dual is left as it was, and the Modification go back where
- // they were, so that it is not solved later as if they had never been
- // issued; the change is refused again at each call, until it is undone
-
- const auto refuse = [ this , & v_mod_tmp ]() {
-  while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-   ;  // try to acquire lock, spin on failure
-  v_mod.splice( v_mod.begin() , v_mod_tmp );
-  f_mod_lock.clear( std::memory_order_release );  // release lock
-  };
+ // Lagrangian Dual is left as it was, and changed stays false, so that the
+ // caller gives the Modification back [see process_outstanding_-
+ // Modification()] and the Lagrangian Dual is not solved later as if they
+ // had never been issued; the change is refused again at each call, until
+ // it is undone
 
  {
   std::set< const FRowConstraint * > gone;
@@ -2618,7 +3715,6 @@ void LagrangianDualSolver::process_outstanding_Modification( void )
     for( const auto el : tmod->added() )
      if( ( gone.find( el ) == gone.end() ) &&
 	 ( row_kind( *el ) == eRangedRow ) ) {
-      refuse();
       throw( std::invalid_argument( "LagrangianDualSolver::process_"
 				    "outstanding_Modification: a relaxed "
 				    "constraint with two different finite "
@@ -2649,11 +3745,12 @@ void LagrangianDualSolver::process_outstanding_Modification( void )
      std::string( row_kind_name( v_row_kind[ pos ] ) ) + " into " +
      std::string( row_kind_name( row_kind( *cnst ) ) ) +
      ", which is not supported";
-    refuse();
     throw( std::logic_error( msg ) );
     }
    }
   }
+
+ changed = true;  // from here on, the Lagrangian Dual is changed
 
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // 1st loop: only consider addition and deletion of (dynamic) FRowConstraint
@@ -2880,7 +3977,7 @@ void LagrangianDualSolver::process_outstanding_Modification( void )
     split[ blckidx[ i ] ][ cntr[ blckidx[ i ] ]++ ] =
      coeff_pair( static_cast< ColVariable * >( tmod->vars()[ i ] ) ,
 		 lf->get_coefficient( lf->is_active( tmod->vars()[ i ] ) ) *
-		 variable_weight( tmod->vars()[ i ] , cnst->get_Block() ) );
+		 constraints_weight( tmod->vars()[ i ] , cnst->get_Block() ) );
 
    // if necessary change the sign
    if( NNMult && to_be_reversed( *cnst ) )
@@ -3023,7 +4120,7 @@ void LagrangianDualSolver::process_outstanding_Modification( void )
     split[ bidx ][ tc ] =
      existing_term( bidx , pos )->is_active( tmod->vars()[ i ] );
     delta[ bidx ][ tc ] = tmod->delta()[ i ] *
-     variable_weight( tmod->vars()[ i ] , cnst->get_Block() );
+     constraints_weight( tmod->vars()[ i ] , cnst->get_Block() );
     }
 
    // if necessary change the sign
@@ -3395,27 +4492,27 @@ void LagrangianDualSolver::process_outstanding_Modification( void )
 
  // and now, finally, all is done- - - - - - - - - - - - - - - - - - - - - - -
   
- }  // end( LagrangianDualSolver::process_outstanding_Modification )
+ }  // end( LagrangianDualSolver::process_Modification_list )
 
 /*--------------------------------------------------------------------------*/
 
 void LagrangianDualSolver::reweight_components( void )
 {
  std::vector< bool > which;
- while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-  ;  // try to acquire lock, spin on failure
- if( std::find( v_reweight.begin() , v_reweight.end() , true ) !=
-     v_reweight.end() ) {
-  which = v_reweight;
-  std::fill( v_reweight.begin() , v_reweight.end() , false );
+ {
+  FlagLock lck( f_mod_lock );  // also if the copy of v_reweight throws
+  if( std::find( v_reweight.begin() , v_reweight.end() , true ) !=
+      v_reweight.end() ) {
+   which = v_reweight;
+   std::fill( v_reweight.begin() , v_reweight.end() , false );
+   }
   }
- f_mod_lock.clear( std::memory_order_release );  // release lock
 
  if( which.empty() || ( ! LagrDual ) )
   return;
 
  // the Lagrangian variable of each relaxed constraint, the static ones first
- // and then the dynamic ones [see process_outstanding_Modification()]
+ // and then the dynamic ones [see process_Modification_list()]
  std::vector< ColVariable * > mult;
  mult.reserve( NumVar );
  if( static_cons ) {
@@ -3428,7 +4525,7 @@ void LagrangianDualSolver::reweight_components( void )
    mult.push_back( & lambda );
 
  /* Each coefficient of the Lagrangian term of a component is the one of its
-  * Variable in the relaxed row times the weight of the Variable, with the
+  * Variable in the relaxed row times its constraints weight, with the
   * sign of the row [see split_constraint()]: it is read again from the row,
   * with the current weight, for each Variable of the term, all the terms of
   * a component in one channel. */
@@ -3460,7 +4557,7 @@ void LagrangianDualSolver::reweight_components( void )
     const auto j = lf->is_active( var );
     coeff[ k ] = ( j < lf->get_num_active_var() ) ?
                  sign * lf->get_coefficient( j ) *
-                 variable_weight( var , cnst->get_Block() ) :
+                 constraints_weight( var , cnst->get_Block() ) :
                  lfh->get_coefficient( k );
     changed |= ( coeff[ k ] != lfh->get_coefficient( k ) );
     }

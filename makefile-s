@@ -66,6 +66,6 @@ LgDSLVH := $(LgDSLVH) $(MILPSH)
 
 # external libraries for LagrangianDualSolver (those of MILPSolver, and
 # Torch for LagrangianDualRelaxationSolverML)
-LgDSLVLIB = $(MILPSLIB) $(libTorchLIB)
+LgDSLVLIB = $(MILPSLIB) $(LgDSLVPLGLIB)
 
 ############################ End of makefile #################################

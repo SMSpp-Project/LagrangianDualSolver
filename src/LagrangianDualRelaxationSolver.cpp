@@ -31,9 +31,13 @@
 
 #include <functional>
 
+#include <limits>
+
 #include <unordered_map>
 
 #include <unordered_set>
+
+#include <vector>
 
 #include "LagrangianDualRelaxationSolver.h"
 
@@ -119,6 +123,40 @@ class RestartParameter
  int f_saved = 0;
  };
 
+// the Solver whose compute(), apply() or branch() runs on this thread, one
+// entry per call, as they nest: the Modification issued on this thread
+// while there is one of a Solver are its own [see add_Modification()]. The
+// entries are Solver, so that the call of one never makes those of another
+// its own, each looking for itself; what the thread does within the call
+// is the work of the Solver, the Solver it calls in turn included (say, an
+// inner LagrangianDualRelaxationSolver, whose Modification are those of the
+// call as they were with a counter), since no thread runs the work of
+// another Solver while it waits: each thread that the Solver of SMS++ start
+// (the workers of BranchAndXSolver, each with a Solver and a copy of the
+// Block of its own, the components of PrimalProximalHeur, the parallel
+// loops of the decompositions) runs only the task it was started for, and
+// nothing is stolen. A pool that lent a waiting thread to the task of
+// another Solver would make the Modification of that task the Solver's own;
+// those of the Solver's own work run by another thread are counted, which
+// only makes the fencing less frequent
+thread_local std::vector< const LagrangianDualRelaxationSolver * > t_own;
+
+class OwnWindow
+{
+ public:
+ explicit OwnWindow( const LagrangianDualRelaxationSolver * s ) {
+  t_own.push_back( s );
+  }
+ OwnWindow( const OwnWindow & ) = delete;
+ OwnWindow & operator=( const OwnWindow & ) = delete;
+ ~OwnWindow() { t_own.pop_back(); }
+ };
+
+bool own_window( const LagrangianDualRelaxationSolver * s )
+{
+ return( std::find( t_own.begin() , t_own.end() , s ) != t_own.end() );
+ }
+
 }  // anonymous namespace
 
 /*--------------------------------------------------------------------------*/
@@ -138,8 +176,7 @@ void LagrangianDualRelaxationSolver::set_Block( Block * block )
  f_fresh_center.reset();
  f_pending.reset();
  f_estimates.clear();
- f_pc = PseudoCosts();
- f_n_branch = 0;
+ f_rule.reset();
  f_ncompute = 0;
  f_solved = false;
  f_NoHeur = false;
@@ -158,13 +195,13 @@ void LagrangianDualRelaxationSolver::set_par( idx_type par , int value )
 {
  switch( par ) {
   case( intApplyStrategy ):  f_apply_strategy = value;  break;
-  case( intBranchStrategy ): f_branch_strategy = value; break;
-  case( intStrongCands ):    f_strong_cands = value;    break;
+  case( intBranchStrategy ): f_rule.set_strategy( value );     break;
+  case( intStrongCands ):    f_rule.set_strong_cands( value ); break;
   case( intBranchEstimate ):
    if( ( value < 0 ) || ( value > 1 ) )
     throw( std::invalid_argument( "LagrangianDualRelaxationSolver::set_par: "
 				  "intBranchEstimate is neither 0 nor 1" ) );
-   f_branch_estimate = value;
+   f_rule.set_estimate( value );
    break;
   case( intHeurFreq ):
    if( value < 0 )
@@ -215,9 +252,9 @@ int LagrangianDualRelaxationSolver::get_int_par( idx_type par ) const
 {
  switch( par ) {
   case( intApplyStrategy ):  return( f_apply_strategy );
-  case( intBranchStrategy ): return( f_branch_strategy );
-  case( intStrongCands ):    return( f_strong_cands );
-  case( intBranchEstimate ): return( f_branch_estimate );
+  case( intBranchStrategy ): return( f_rule.get_strategy() );
+  case( intStrongCands ):    return( f_rule.get_strong_cands() );
+  case( intBranchEstimate ): return( f_rule.get_estimate() );
   case( intHeurFreq ):       return( f_heur_freq );
   case( intDeltaCutOff ):    return( f_delta_cutoff );
   default: return( PrimalProximalHeur::get_int_par( par ) );
@@ -272,17 +309,13 @@ void LagrangianDualRelaxationSolver::set_par( idx_type par ,
 					      std::string && value )
 {
  if( par == strStrongLog )
-  f_strong_log = std::move( value );
+  f_rule.set_strong_log( std::move( value ) );
  else
-  if( par == strBranchModel ) {
-   f_branch_model = std::move( value );
-   f_model = LearnedBranching();  // read again at the next use
-   }
+  if( par == strBranchModel )  // read again at the next use
+   f_rule.set_branch_model( std::move( value ) );
  else
-  if( par == strEstimateModel ) {
-   f_estimate_model = std::move( value );
-   f_pc_model = LearnedPseudoCosts();  // read again at the next use
-   }
+  if( par == strEstimateModel )  // read again at the next use
+   f_rule.set_estimate_model( std::move( value ) );
  else
   if( par == strNodeISCfg ) {
    if( f_node_iscfg != value ) {
@@ -312,11 +345,11 @@ const std::string & LagrangianDualRelaxationSolver::get_str_par(
 						     idx_type par ) const
 {
  if( par == strStrongLog )
-  return( f_strong_log );
+  return( f_rule.get_strong_log() );
  if( par == strBranchModel )
-  return( f_branch_model );
+  return( f_rule.get_branch_model() );
  if( par == strEstimateModel )
-  return( f_estimate_model );
+  return( f_rule.get_estimate_model() );
  if( par == strNodeISCfg )
   return( f_node_iscfg );
  return( PrimalProximalHeur::get_str_par( par ) );
@@ -434,9 +467,15 @@ void LagrangianDualRelaxationSolver::set_global_information(
 void LagrangianDualRelaxationSolver::add_Modification( sp_Mod & mod )
 {
  // one that may change the region, from outside this Solver, makes the
- // bounds recorded so far unusable [see intDeltaCutOff]; the changes of a
- // GroupModification are those of its parts
- if( f_delta_cutoff && ( f_own == 0 ) ) {
+ // bounds recorded so far unusable [see intDeltaCutOff], also while that
+ // is 0, so that the records made before survive no change of the region
+ // when it is 1 again; one issued by another thread while this Solver
+ // changes the Block is from outside as well, and so is a
+ // GroupModification, which the thread that closes its channel delivers
+ // also with the Modification that other threads have issued into it; the
+ // changes of a GroupModification are those of its parts
+ if( ( ! own_window( this ) ) ||
+     dynamic_cast< const GroupModification * >( mod.get() ) ) {
   std::function< bool( const Modification & ) > region =
    [ & ]( const Modification & m ) -> bool {
    if( auto g = dynamic_cast< const GroupModification * >( & m ) ) {
@@ -502,8 +541,13 @@ void LagrangianDualRelaxationSolver::node_inner_ComputeConfig( bool node )
 
 int LagrangianDualRelaxationSolver::compute( bool changedvars )
 {
- ++f_own;
- ScopeExit own( [ this ] { --f_own; } );
+ // the mutex is given back however compute() is left, an exception
+ // included, after all the objects below
+ std::lock_guard< Solver > guard( *this );
+ OwnWindow own( this );
+ // the region the bound is computed in: a change that another thread makes
+ // during the solve leaves the record of the node behind it
+ const std::size_t epoch = f_region_epoch.load();
  // the node of the last apply() is that of this call only: a Change may not
  // outlive its node
  ScopeExit consume( [ this ] { f_node = nullptr; } );
@@ -550,7 +594,7 @@ int LagrangianDualRelaxationSolver::compute( bool changedvars )
   const double bound = f_max ? PrimalProximalHeur::get_ub()
                              : PrimalProximalHeur::get_lb();
   if( std::isfinite( bound ) )
-   f_node->set_record( { this , bound , f_costs , f_region_epoch.load() } );
+   f_node->set_record( { this , bound , f_costs , epoch } );
   }
 
  // the bound of a child just after its parent branched is an observation
@@ -558,8 +602,7 @@ int LagrangianDualRelaxationSolver::compute( bool changedvars )
  // an infeasible child (an infinite bound) is none
  if( f_pending ) {
   const auto & b = *f_pending;
-  f_pc.record( b.k , b.dir , b.moved , f_max ? b.node - valid_bound
-		                             : valid_bound - b.node );
+  f_rule.observe( b.k , b.dir , b.moved , b.node , valid_bound , f_max );
   f_pending.reset();
   }
 
@@ -604,8 +647,11 @@ int LagrangianDualRelaxationSolver::compute( bool changedvars )
  // itself, if integral and feasible [see PrimalProximalHeur::compute()]),
  // and branch() gives no Change; otherwise it can be neither branched nor
  // fenced, and the status is kLowPrecision, as above, or that of the
- // Lagrangian Dual if it has failed
- if( ld_status != kOK )
+ // Lagrangian Dual if it has failed; a Lagrangian Dual stopped short of its
+ // accuracy (kLowPrecision, say, an inexact oracle) has a valid bound all
+ // the same, and the node is solved if the gap is closed
+ if( ( ld_status != kOK ) &&
+     ! ( ( ld_status == kLowPrecision ) && gap_closed() ) )
   return( partial );
  if( ! gap_closed() )
   return( kLowPrecision );
@@ -620,10 +666,14 @@ int LagrangianDualRelaxationSolver::compute( bool changedvars )
 
 Solution * LagrangianDualRelaxationSolver::get_Solution( Configuration * solc )
 {
- f_Block->lock( this );
- LagrangianDualSolver::get_var_solution( solc );
+ // the Block is given back also if writing the solution throws
+ BlockLock lck( f_Block , f_id );
+ if( ! lck )
+  throw( std::runtime_error( "LagrangianDualRelaxationSolver::get_Solution: "
+			     "unable to lock the Block" ) );
+ write_var_solution( solc , false );
  auto solution = f_Block->get_Solution( solc , false );  // loaded
- f_Block->unlock( this );
+ lck.unlock();
  return( solution );
  }
 
@@ -638,10 +688,15 @@ Solution * LagrangianDualRelaxationSolver::get_true_solution(
   return( v_best_sol.front().first->clone() );  // the caller owns it
   }
 
- f_Block->lock( this );
+ // the Block is given back also if writing the solution throws
+ BlockLock lck( f_Block , f_id );
+ if( ! lck )
+  throw( std::runtime_error(
+	      "LagrangianDualRelaxationSolver::get_true_solution: unable to "
+	      "lock the Block" ) );
  get_true_var_solution( solc );
  auto solution = f_Block->get_Solution( solc , false );  // loaded
- f_Block->unlock( this );
+ lck.unlock();
  return( solution );
  }
 
@@ -651,17 +706,16 @@ Solution * LagrangianDualRelaxationSolver::get_true_solution(
 
 std::vector< Change * > LagrangianDualRelaxationSolver::branch( void )
 {
- ++f_own;
- ScopeExit own( [ this ] { --f_own; } );
+ OwnWindow own( this );
  if( f_solved )
   return( std::vector< Change * >() );
  auto cands = candidates();
- ++f_n_branch;
+ f_rule.count_call();
  f_estimates.clear();
- const auto all = f_branch_estimate ? cands : std::vector< Cand >();
+ const auto all = f_rule.get_estimate() ? cands : std::vector< Cand >();
  const Index c = choose( cands );   // it may shorten cands
  auto changes = branchings( cands[ c ].var , cands[ c ].value );
- if( f_branch_estimate ) {
+ if( f_rule.get_estimate() ) {
   // the children record what their bound will tell of the pseudocosts,
   // the "down" one first [see branchings()]
   const Cand & cb = cands[ c ];
@@ -678,31 +732,10 @@ std::vector< Change * > LagrangianDualRelaxationSolver::branch( void )
 /*--------------------------------------------------------------------------*/
 
 std::vector< double > LagrangianDualRelaxationSolver::estimates(
-				    const std::vector< Cand > & cands , Index k )
+					    const std::vector< Cand > & cands , Index k )
 {
- auto bc = describe( cands );
- std::size_t b = bc.size();
- for( std::size_t i = 0 ; i < bc.size() ; ++i ) {
-  bc[ i ].id = cands[ i ].k;    // the same variable at all the nodes
-  if( cands[ i ].k == k )
-   b = i;
-  }
- if( b == bc.size() )
-  throw( std::logic_error( "LagrangianDualRelaxationSolver::estimates: the "
-			   "variable branched upon is not a candidate" ) );
-
- PseudoCosts::Prior prior;
- std::vector< Features > x;
- if( ! f_estimate_model.empty() ) {
-  if( f_pc_model.empty() )
-   f_pc_model.load( f_estimate_model );
-  x = features( cands );
-  prior = [ & ]( std::size_t i ) {
-   return( f_pc_model.prior( x[ i ] , valid_bound ) );
-   };
-  }
- const auto e = f_pc.estimates( bc , b , valid_bound , f_max , prior );
- return( std::vector< double >{ e[ 0 ] , e[ 1 ] } );
+ return( f_rule.estimates( describe( cands ) , k , valid_bound , f_max ,
+			   [ this ]() { return( fixed_fraction() ); } ) );
 
  }  // end( LagrangianDualRelaxationSolver::estimates )
 
@@ -729,7 +762,7 @@ LagrangianDualRelaxationSolver::describe( const std::vector< Cand > & cands )
  bc.reserve( cands.size() );
  for( const auto & cd : cands ) {
   const auto n_sb = idx_to_var_sbi1[ cd.sb ].size();
-  bc.push_back( { std::size_t( &cd - cands.data() ) , cd.value ,
+  bc.push_back( { cd.k , cd.value ,
 		  cd.k < lagr.size() ? lagr[ cd.k ] : cd.value , cd.cost ,
 		  n_sb > 1 ? double( cd.pos ) / ( n_sb - 1 ) : 0.0 ,
 		  static_cast< unsigned int >( cd.sb ) } );
@@ -806,6 +839,40 @@ LagrangianDualRelaxationSolver::features( const std::vector< Cand > & cands )
 
 /*--------------------------------------------------------------------------*/
 
+BranchingRule::Evaluator LagrangianDualRelaxationSolver::children(
+		 const std::vector< Cand > & cands ,
+		 const std::shared_ptr< const LagrangianChange::Center > & cntr )
+{
+ // the two LagrangianChange of a candidate, each applied, solved and
+ // undone, within the time left to the node [see dblMaxTime]
+ return( [ this , & cands , cntr ]( std::size_t i ) {
+  const auto & cd = cands[ i ];
+  auto changes = branchings( cd.var , cd.value );
+  std::array< std::unique_ptr< Change > , 2 > owned{
+   std::unique_ptr< Change >( changes[ 0 ] ) ,
+   std::unique_ptr< Change >( changes[ 1 ] )
+   };
+  for( const auto & ch : owned )
+   static_cast< LagrangianChange * >( ch.get() )->set_center( cntr );
+  constexpr double none = std::numeric_limits< double >::quiet_NaN();
+  std::array< double , 2 > bounds{ none , none };
+  for( int d = 0 ; d < 2 ; ++d ) {
+   // the trials are given what is left of dblMaxTime, a child not tried
+   // being left NaN [see BranchingRule::Evaluator]
+   const double inner_time = InnerSolver->get_dbl_par( Solver::dblMaxTime );
+   ScopeExit restore_time( [ & ]() {
+    InnerSolver->set_par( Solver::dblMaxTime , inner_time ); } );
+   if( ! give_time_left( InnerSolver ) )
+    break;
+   bounds[ d ] = child_bound( owned[ d ].get() );
+   }
+  return( bounds );
+  } );
+
+ }  // end( LagrangianDualRelaxationSolver::children )
+
+/*--------------------------------------------------------------------------*/
+
 std::vector< LagrangianDualRelaxationSolver::StrongEval >
 LagrangianDualRelaxationSolver::strong_branching(
 					       const std::vector< Cand > & cands )
@@ -814,51 +881,9 @@ LagrangianDualRelaxationSolver::strong_branching(
  ScopeExit restore_parent(
    [ & ]() noexcept { f_requested_center = parent_center; } );
 
- // the children of a candidate: its two LagrangianChange, each applied,
- // solved and undone, within the time left to the node [see dblMaxTime]
- std::vector< std::array< bool , 2 > > tried( cands.size() ,
-					      { false , false } );
- auto children = [ & ]( const BranchCandidate & bc ) {
-  const auto & cd = cands[ bc.id ];
-  auto changes = branchings( cd.var , cd.value );
-  std::array< std::unique_ptr< Change > , 2 > owned{
-   std::unique_ptr< Change >( changes[ 0 ] ) ,
-   std::unique_ptr< Change >( changes[ 1 ] )
-   };
-  for( const auto & ch : owned )
-   static_cast< LagrangianChange * >( ch.get() )->set_center( parent_center );
-  std::array< double , 2 > bounds{ valid_bound , valid_bound };
-  for( int d = 0 ; d < 2 ; ++d ) {
-   // the trials are given what is left of dblMaxTime, a child not tried
-   // counting as no improvement, and as no observation of the pseudocosts
-   const double inner_time = InnerSolver->get_dbl_par( Solver::dblMaxTime );
-   ScopeExit restore_time( [ & ]() {
-    InnerSolver->set_par( Solver::dblMaxTime , inner_time ); } );
-   if( ! give_time_left( InnerSolver ) )
-    break;
-   bounds[ d ] = child_bound( owned[ d ].get() );
-   tried[ bc.id ][ d ] = true;
-   }
-  return( bounds );
-  };
-
- auto evals = StrongBranching::evaluate( describe( cands ) , children ,
-					 valid_bound , f_max ,
-					 ( f_log && ( logVerb >= 1 ) ) ?
-					 f_log : nullptr );
-
- // the bounds of the children are observations of the pseudocosts too
- if( f_branch_estimate )
-  for( std::size_t i = 0 ; i < cands.size() ; ++i ) {
-   const double v = cands[ i ].value;
-   for( int d = 0 ; d < 2 ; ++d )
-    if( tried[ i ][ d ] )
-     f_pc.record( cands[ i ].k , d , d ? std::ceil( v ) - v
-		                        : v - std::floor( v ) ,
-		  f_max ? valid_bound - evals[ i ][ d ]
-		        : evals[ i ][ d ] - valid_bound );
-   }
- return( evals );
+ return( f_rule.strong( describe( cands ) , valid_bound , f_max ,
+			children( cands , parent_center ) ,
+			( f_log && ( logVerb >= 1 ) ) ? f_log : nullptr ) );
 
  }  // end( LagrangianDualRelaxationSolver::strong_branching )
 
@@ -869,12 +894,8 @@ void LagrangianDualRelaxationSolver::write_strong_log(
 					   const std::vector< StrongEval > & evals ,
 					   Index chosen )
 {
- if( f_strong_log.empty() )
-  return;
-
- StrongBranching::write_log( f_strong_log , f_n_branch , valid_bound ,
-			     describe( cands ) , features( cands ) , evals ,
-			     chosen );
+ f_rule.write_log( describe( cands ) , evals , chosen , valid_bound ,
+		   [ this ]() { return( fixed_fraction() ); } );
 
  }  // end( LagrangianDualRelaxationSolver::write_strong_log )
 
@@ -883,40 +904,32 @@ void LagrangianDualRelaxationSolver::write_strong_log(
 LagrangianDualRelaxationSolver::Index
 LagrangianDualRelaxationSolver::choose( std::vector< Cand > & cands )
 {
- if( f_branch_strategy == eMostFractional )
-  return( 0 );
-
- if( ( f_branch_strategy != eStrongBranching ) &&
-     ( f_branch_strategy != eLearned ) ) {
-  if( f_branch_strategy == eOnline )
-   throw( std::invalid_argument( "LagrangianDualRelaxationSolver::choose: "
-				 "intBranchStrategy eOnline needs "
-				 "LagrangianDualRelaxationSolverML" ) );
+ const int strategy = f_rule.get_strategy();
+ if( strategy == eOnline )
   throw( std::invalid_argument( "LagrangianDualRelaxationSolver::choose: "
-				"unknown intBranchStrategy" ) );
-  }
+				"intBranchStrategy eOnline needs "
+				"LagrangianDualRelaxationSolverML" ) );
 
- if( f_strong_cands <= 0 )
-  throw( std::invalid_argument( "LagrangianDualRelaxationSolver::choose: "
-				"intStrongCands must be positive" ) );
- if( cands.size() > Index( f_strong_cands ) )
-  cands.resize( f_strong_cands );
-
- if( f_branch_strategy == eStrongBranching ) {
-  const auto evals = strong_branching( cands );
-  const Index best_c = StrongBranching::best( evals );
-  write_strong_log( cands , evals , best_c );
-  return( best_c );
+ auto bc = describe( cands );
+ const BranchingRule::Fixed fixed = [ this ]() {
+  return( fixed_fraction() );
+  };
+ Index c;
+ if( strategy == eStrongBranching ) {
+  // the children start from the multipliers of the node, which are those
+  // of the children of the candidate chosen [see branchings()]
+  const auto parent_center = f_requested_center ? f_requested_center
+                                                : center();
+  ScopeExit restore_parent(
+    [ & ]() noexcept { f_requested_center = parent_center; } );
+  c = f_rule.choose( bc , valid_bound , f_max , fixed ,
+		     children( cands , parent_center ) ,
+		     ( f_log && ( logVerb >= 1 ) ) ? f_log : nullptr );
   }
-
- // eLearned: the candidate the model of strBranchModel scores best
- if( f_model.empty() ) {
-  if( f_branch_model.empty() )
-   throw( std::invalid_argument( "LagrangianDualRelaxationSolver::choose: "
-				 "eLearned needs strBranchModel" ) );
-  f_model.load( f_branch_model );
-  }
- return( f_model.best( features( cands ) ) );
+ else
+  c = f_rule.choose( bc , valid_bound , f_max , fixed , nullptr );
+ cands.resize( bc.size() );
+ return( c );
 
  }  // end( LagrangianDualRelaxationSolver::choose )
 
@@ -927,8 +940,23 @@ LagrangianDualRelaxationSolver::branchable( void ) const
 {
  std::vector< Index > rank( NumStatVar ,
 			    f_branch_groups.empty() ? 0 : Inf< Index >() );
- if( f_branch_groups.empty() )
+
+ // a continuous variable is never branched upon, whatever its group: a
+ // component may have both kinds (say, a knapsack with continuous items)
+ auto continuous_out = [ & ]() {
+  Index k = 0;
+  for( const auto & sbv : idx_to_var_sbi1 )
+   for( const auto & dv : sbv ) {
+    if( ! dv.second->is_integer() )
+     rank[ k ] = Inf< Index >();
+    ++k;
+    }
+  };
+
+ if( f_branch_groups.empty() ) {
+  continuous_out();
   return( rank );
+  }
 
  // each entry is "name", "name[ i ]" or "name[ i : j ]", blanks being
  // allowed anywhere [see vstrBranchGroups]
@@ -959,13 +987,13 @@ LagrangianDualRelaxationSolver::branchable( void ) const
   entries.push_back( { s.substr( 0 , br ) , lo , hi } );
   }
 
- // the first entry that has each variable of the groups of the sub-Blocks,
- // then the ranks in the order in which PrimalProximalHeur has registered
- // the variables
+ // the first entry that has each variable of the groups of the components
+ // [see intRecursive], then the ranks in the order in which
+ // PrimalProximalHeur has registered the variables
  std::unordered_map< const ColVariable * , Index > first;
  std::vector< bool > named( entries.size() , false );
  std::vector< bool > hit( entries.size() , false );
- for( const auto & sbi : f_Block->get_nested_Blocks() )
+ for( const auto & sbi : v_component )
   for( const auto & group : sbi->get_static_variable_groups() ) {
    if( ! group )
     continue;
@@ -1006,6 +1034,7 @@ LagrangianDualRelaxationSolver::branchable( void ) const
    ++k;
    }
 
+ continuous_out();
  return( rank );
 
  }  // end( LagrangianDualRelaxationSolver::branchable )
@@ -1140,8 +1169,7 @@ Change * LagrangianDualRelaxationSolver::apply( Change * change ,
   throw( std::invalid_argument( "LagrangianDualRelaxationSolver::apply: "
 				"the Change is not a LagrangianChange" ) );
 
- ++f_own;
- ScopeExit own( [ this ] { --f_own; } );
+ OwnWindow own( this );
 
  // the next compute() solves the node this Change leads to if it is a
  // forward one, which has a centre, and an undo one leads to none whose
@@ -1151,7 +1179,7 @@ Change * LagrangianDualRelaxationSolver::apply( Change * change ,
  // the next compute() solves the child of this branching, if any, as the
  // Changes of the path to a node are applied from the root down
  f_pending.reset();
- if( f_branch_estimate )
+ if( f_rule.get_estimate() )
   f_pending = c->get_branching();
 
  // Navigation only replaces a shared pointer. The last forward Change
