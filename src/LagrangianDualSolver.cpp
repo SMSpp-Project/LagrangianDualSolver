@@ -2669,15 +2669,15 @@ void LagrangianDualSolver::latent_coefficients( const FRowConstraint & con ,
  if( lc.empty() )
   return;
 
- // the weight is that of a Variable of the component itself, which goes up
- // to its father of before the decomposition [see variable_weight()]
+ // the constraints weight is that of the component itself, which goes up
+ // to its father of before the decomposition [see constraints_weight()]
  std::vector< const Block * > up;
  for( auto c = cb ; c ; c = c->get_f_Block() )
   up.push_back( c );
- double w = v_component[ h ]->get_variable_weight();
+ double w = v_component[ h ]->get_constraints_weight();
  for( const Block * b = v_father[ h ] ; b &&
        ( std::find( up.begin() , up.end() , b ) == up.end() ) ; ) {
-  w *= b->get_variable_weight();
+  w *= b->get_constraints_weight();
   const auto it = f_comp_index.find( b );
   b = ( it != f_comp_index.end() ) ? v_father[ it->second ]
                                    : b->get_f_Block();
