@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `LagrangianDualSolver::get_dual_direction()` and its value, a proof that
   the `Block` is empty
 
-- `dual_direction_test`, with `BSPar-dir.txt`, checks them
+- `dual_direction_test`, with `BSPar-dir.txt`, checks them, the value of
+  the direction within 1e-7, as Gurobi 14.0 gives it 2.4e-9 off
 
 - `holders_test` (CMake and makefile), with `BSPar-nest.txt`,
   `InnerBSCfg-nest.txt`, `BSPar-subgraft.txt`, `InnerBSCfg-subgraft.txt`,
