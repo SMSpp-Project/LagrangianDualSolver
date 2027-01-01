@@ -668,6 +668,13 @@ int PrimalProximalHeur::compute( bool changedvars )
  // Solver of the Lagrangian Dual several times and the recovery after it
  ComponentHold hold( *this );
 
+ // the inner Solver of the components, suspended while another
+ // LagrangianDualSolver computed, are registered again, as the inner
+ // Solver of the Lagrangian Dual is run here and not by compute() of the
+ // base [see LagrangianDualSolver::take_components_over()]
+ if( f_suspended )
+  resume_inner_Solvers();
+
  // dblMaxTime is the time the heuristic is given as a whole, so each
  // Solver it runs is given what is left of it, but for the time kept for
  // the final recovery [see dblMaxTime]
