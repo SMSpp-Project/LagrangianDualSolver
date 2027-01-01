@@ -3084,7 +3084,8 @@ void LagrangianDualSolver::write_Lagrangian_solution( Index b ,
   // thread changes meanwhile; the LagBFunction and its Solver, which has to
   // be registered before, are lent the identity for this
   if( easy ) {
-   lbf->attach_inner_Solver();
+   if( ! lbf->is_inner_Solver_suspended() )  // else it has none now
+    lbf->attach_inner_Solver();
    owned.emplace( ib , f_id );
    if( ! *owned )
     throw( std::runtime_error(
