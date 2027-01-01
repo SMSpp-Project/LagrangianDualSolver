@@ -1161,11 +1161,12 @@ static void test_default_BSCfg_reread( void )
  // the LagBFunction that have a BlockSolverConfig still to be applied
  auto pending = [ & ]( void ) {
   Index n = 0;
-  for( auto sb : lds->get_inner_Solver()->get_Block()->get_nested_Blocks() )
-   if( static_cast< LagBFunction * >( static_cast< FRealObjective * >(
-		 sb->get_objective() )->get_function() )
-       ->lazy_inner_BlockSolverConfig_pending() )
+  for( auto sb : lds->get_inner_Solver()->get_Block()->get_nested_Blocks() ) {
+   const auto lbf = static_cast< LagBFunction * >(
+	  static_cast< FRealObjective * >( sb->get_objective() )->get_function() );
+   if( lbf->has_inner_Solver_source() && ( ! lbf->get_inner_Solver() ) )
     ++n;
+   }
   return( n );
   };
 

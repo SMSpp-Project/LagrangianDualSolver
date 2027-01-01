@@ -160,6 +160,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- each `LagBFunction` receives the `BlockSolverConfig` of its component
+  by `set_inner_BlockSolverConfig()` and registers its inner `Solver`
+  itself, at its first `compute()`: the `LagrangianDualSolver` no longer
+  looks up the `Solver` it registered in the list of the component, and
+  only suspends and resumes those of the `LagBFunction` when two
+  `LagrangianDualSolver` share a component; `str_LDBlck_BSCfg` is applied
+  to the `Block` and no longer reaches the inner `Block`s
+
 - the identity lent to the `BoxSolver` of `box_bound()`, and that lent to
   the `LagBFunction` while `set_Block()` holds the `Block`, are lent, and
   given back, by `Solver::LentId`, the latter also when an exception leaves
