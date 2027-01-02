@@ -1484,12 +1484,30 @@ public:
  * Since LagrangianDualSolver basically only acts as a "front end" for the
  * "inner Solver" that actually solves the Lagrangian Dual, it does not
  * handle the events itself; rather, it passes them through to the "true"
- * Solver.
+ * Solver, wrapped so that in_event_handler() is true while they run.
+ *
+ * The methods giving information on the solutions, called by the event
+ * handler, give those of the current iteration of the inner Solver, as the
+ * rule of ThinComputeInterface wants [see the comments to
+ * set_event_handler() there], and no component is solved again for them:
+ * the multipliers are the iterate of the inner Solver [see
+ * CDASolver::get_var_solution()], the primal solution of a component is the
+ * one of its Solver at those multipliers, which it has only if the inner
+ * Solver has evaluated it there last [see
+ * LagBFunction::computed_at_current_point()], and that of an "easy"
+ * component the one that the inner Solver gives [see has_var_solution()
+ * and get_var_solution()]; the duals of a component are written only if
+ * its Solver has them at those multipliers [see get_dual_solution()], and
+ * get_var_value() gives the infinity of the sense [see
+ * Solver::get_var_value()].
  *
  *  @{ */
 
  EventID set_event_handler( int type , EventHandler && event ) override {
-  return( InnerSolver->set_event_handler( type , std::move( event ) ) );
+  return( InnerSolver->set_event_handler( type ,
+	   [ this , ev = std::move( event ) ]( void ) mutable {
+	    return( call_event_handler( ev ) );
+	    } ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -1618,6 +1636,9 @@ public:
 /*--------------------------------------------------------------------------*/
 
  bool has_var_solution( void ) override {
+  if( in_event_handler() )  // the current iteration of the inner Solver
+   return( has_current_var_solution() );
+
   // after a failed compute() the inner Solver may still have a dual
   // solution, e.g., the multipliers of the master problem of a bundle, but
   // the linearizations the primal one is made of are missing for the
@@ -1745,7 +1766,11 @@ public:
   * changed: the call waits if another thread owns the Block. The same holds
   * for get_dual_solution(). As for any non-const method of a Solver, two
   * threads do not call them on the same LagrangianDualSolver at once [see
-  * Solver::lock()]. */
+  * Solver::lock()].
+  *
+  * Called by an event handler, inside compute(), it writes the solution of
+  * the current iteration of the inner Solver instead, solving nothing [see
+  * current_var_solution()]. */
 
  void get_var_solution( Configuration * solc = nullptr ) override {
   write_var_solution( solc , true );
@@ -3367,6 +3392,24 @@ FRowConstraint * constraint_with_index( Index i ) {
  /** As get_var_solution_held(), for get_dual_solution(). */
 
  void get_dual_solution_held( Configuration * solc );
+
+ /// has_var_solution() called by an event handler
+ /** True if the inner Solver has an iterate, which is written in the
+  * Variable of the Lagrangian Dual, each component that is not "easy" has
+  * been evaluated last at it by its LagBFunction and its Solver has a
+  * solution, and, if some component is "easy", the inner Solver has a dual
+  * solution; no component is solved. */
+
+ bool has_current_var_solution( void );
+
+ /// get_var_solution_held() called by an event handler
+ /** Writes the iterate of the inner Solver in the Variable of the
+  * Lagrangian Dual, in each component chosen by \p solc [see
+  * get_var_solution()] that is not "easy" and has been evaluated last there
+  * the solution of its Solver, and in the "easy" ones what the dual
+  * solution of the inner Solver gives for them; no component is solved. */
+
+ void current_var_solution( Configuration * solc );
 
  /// unlocks the components that f_Block, locked by this Solver, has locked
  /** A component stays among the sub-Block of its father while it is held,
