@@ -1579,6 +1579,11 @@ void LagrangianDualSolver::write_var_solution( Configuration * solc ,
 void LagrangianDualSolver::get_var_solution_held( Configuration * solc ,
 						  bool lagr )
 {
+ if( in_event_handler() ) {  // the current iteration of the inner Solver
+  current_var_solution( solc );
+  return;
+  }
+
  // pick up the proper Configuration for get_dual_solution(), if any
  Configuration * dcfg = nullptr;
  if( ( WDualSCfg >= 0 ) && ( WDualSCfg < int( v_Cfg.size() ) ) )
@@ -1691,6 +1696,91 @@ void LagrangianDualSolver::get_var_solution_held( Configuration * solc ,
 
 /*--------------------------------------------------------------------------*/
 
+bool LagrangianDualSolver::has_current_var_solution( void )
+{
+ if( ( ! LagrDual ) || ( ! InnerSolver->has_var_solution() ) )
+  return( false );
+
+ // the iterate, where the components are looked at
+ InnerSolver->get_var_solution();
+
+ bool easy = false;
+ for( Index i = 0 ; i < f_nsb ; ++i ) {
+  if( easy_component( i ) ) {
+   easy = true;
+   continue;
+   }
+  const auto slv = component_solver( i );
+  if( ( ! slv ) || ( ! v_LBF[ i ]->computed_at_current_point() ) ||
+      ( ! slv->has_var_solution() ) )
+   return( false );
+  }
+
+ return( ( ! easy ) || InnerSolver->has_dual_solution() );
+
+ }  // end( LagrangianDualSolver::has_current_var_solution )
+
+/*--------------------------------------------------------------------------*/
+
+void LagrangianDualSolver::current_var_solution( Configuration * solc )
+{
+ if( ! LagrDual )
+  throw( std::logic_error(
+    "LagrangianDualSolver::get_var_solution: Lagrangian Dual not formed" ) );
+
+ // the iterate, where the components have been evaluated
+ InnerSolver->get_var_solution();
+
+ // the "easy" components, whose solution the inner Solver writes; all of
+ // them, which may be more than solc asks for
+ SimpleConfiguration< std::vector< int > > easy;
+ for( Index i = 0 ; i < f_nsb ; ++i )
+  if( easy_component( i ) )
+   easy.f_value.push_back( int( i ) );
+ if( ! easy.f_value.empty() )
+  InnerSolver->get_dual_solution( & easy );
+
+ // each other component has the solution of its Solver, if it has been
+ // evaluated last at the iterate
+ auto getsoli = [ this ]( Index i , Configuration * mcfg = nullptr ) {
+  if( ! easy_component( i ) ) {
+   const auto slv = component_solver( i );
+   if( ( ! slv ) || ( ! v_LBF[ i ]->computed_at_current_point() ) ||
+       ( ! slv->has_var_solution() ) )
+    return;
+   slv->get_var_solution();
+   }
+  if( iBCopy )
+   v_component[ i ]->map_back_solution( v_LBF[ i ]->get_nested_Block( 0 ) ,
+					nullptr , mcfg );
+  };
+
+ if( auto SCvi =
+      dynamic_cast< SimpleConfiguration< std::vector< int > > * >( solc ) ) {
+  for( auto el : SCvi->value() )
+   if( ( el >= 0 ) && ( Index( el ) < f_nsb ) )
+    getsoli( el );
+  return;
+  }
+
+ if( auto SCmc = dynamic_cast< p_SConf_m_s_c >( solc ) ) {
+  const auto & cls = SCmc->value();
+  const bool all = cls.count( "*" ) || cls.count( f_Block->classname() );
+  for( Index i = 0 ; i < f_nsb ; ++i )
+   if( all || has_selected( v_component[ i ] , cls ) ) {
+    const auto it = cls.find( v_component[ i ]->classname() );
+    getsoli( i , it != cls.end() ? it->second : nullptr );
+    }
+  return;
+  }
+
+ for( Index i = 0 ; i < f_nsb ; ++i )
+  getsoli( i );
+
+ }  // end( LagrangianDualSolver::current_var_solution )
+
+/*--------------------------------------------------------------------------*/
+
 Solver * LagrangianDualSolver::component_solver( Index b ) const
 {
  const auto & slvs = v_LBF[ b ]->get_nested_Block( 0 )->
@@ -1765,7 +1855,12 @@ void LagrangianDualSolver::get_dual_solution_held( Configuration * solc )
  // and the solve has no limit
  const double left = inner_time_left();
 
- auto lcfg = [ this , left , easy_duals ]( Index b , Configuration * cfg ) {
+ // called by an event handler, no component is solved: the duals of a
+ // component are written only if its Solver has them at the iterate
+ const bool now = in_event_handler();
+
+ auto lcfg = [ this , left , easy_duals , now ]( Index b ,
+						  Configuration * cfg ) {
   if( ( ! easy_duals ) && easy_component( b ) )
    throw( std::logic_error( "LagrangianDualSolver::get_dual_solution: "
      "component " + std::to_string( b ) + " is easy in the inner Solver, "
@@ -1782,7 +1877,7 @@ void LagrangianDualSolver::get_dual_solution_held( Configuration * solc )
 
   // the duals the master problem has written for an easy component are not at
   // the multipliers of the bound, unless they are found again there
-  if( easy_component( b ) && in_LagrSol( b ) ) {
+  if( easy_component( b ) && in_LagrSol( b ) && ( ! now ) ) {
    write_Lagrangian_solution( b , cfg , true );
    return;
    }
@@ -1815,6 +1910,16 @@ void LagrangianDualSolver::get_dual_solution_held( Configuration * solc )
   auto SBSb = dynamic_cast< CDASolver * >( component_solver( b ) );
   if( ! SBSb )
    return;
+
+  if( now ) {
+   if( v_LBF[ b ]->computed_at_current_point() &&
+       SBSb->has_dual_solution() ) {
+    write_component_duals( b , SBSb , cfg );
+    if( iBCopy )
+     v_component[ b ]->map_back_solution( LSBb , nullptr , cfg );
+    }
+   return;
+   }
 
   bool again = false;
   if( ( ( ! SBSb->has_dual_solution() ) ||

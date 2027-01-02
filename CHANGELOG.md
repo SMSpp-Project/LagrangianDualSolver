@@ -160,6 +160,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- called by an event handler inside `compute()`, `has_var_solution()`,
+  `get_var_solution()`, `has_dual_solution()` and `get_dual_solution()`
+  give the current iteration of the inner `Solver`, whose event handlers
+  are wrapped so that `in_event_handler()` is true while they run, as the
+  rule of `ThinComputeInterface` on the events says: the multipliers are
+  its iterate, a component has the solution (and the duals) of its
+  `Solver` only if its `LagBFunction` has been evaluated last there, an
+  easy component what the inner `Solver` gives, and no component is solved
+  again; `get_var_value()` gives the infinity of the sense; outside
+  `compute()` nothing changes
+
 - the identity lent to the `BoxSolver` of `box_bound()`, and that lent to
   the `LagBFunction` while `set_Block()` holds the `Block`, are lent, and
   given back, by `Solver::LentId`, the latter also when an exception leaves
